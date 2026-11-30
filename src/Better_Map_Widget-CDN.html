@@ -134,6 +134,9 @@
 				// Since we generally don't need to poll all properties every time, we can just grab them initially then occasionally every x number of polls based on the following variable (set to 0 to perform a full refresh every time)...
 				fullRefreshInterval: 0,
 
+				// With the "instances" map type, minutes to reuse the resource list and instance locations between timed refreshes (set to 0 to refetch everything every time)...
+				instanceSourceCacheMinutes: 30,
+
 				// Optional angle & heading for the Google Map...
 				showMapTiltControls: false,
 				mapTilt: 0,

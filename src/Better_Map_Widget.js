@@ -8,10 +8,14 @@
 // * Easy toggling of weather layers...
 // * Quick & easy filtering of what's displayed on the map...
 // ------------------------------------------------------------...
-var version = "3.86 CDN";
+var version = "3.87 CDN";
 var releaseNotes = `
 	<h2>Release Notes</h2>
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
+	<h3>Version 3.87</h3>
+	<ul>
+		<li>Optimized refresh of instance data.</li>
+	</ul>
 	<h3>Version 3.86</h3>
 	<ul>
 		<li>Added an &quot;instances&quot; map type. Set a datasource name via the &quot;MapInstanceDatasource&quot; token (or the hard-coded default) to plot that datasource's instances, located by the location property set on each instance.</li>
@@ -766,6 +770,8 @@ var sidebarMaxWidth = getBetterMapGlobal("sidebarMaxWidth", 40);
 var autoResetMapOnRefresh = getBetterMapGlobal("autoResetMapOnRefresh", false);
 var developmentFlag = getBetterMapGlobal("developmentFlag", false);
 var fullRefreshInterval = getBetterMapGlobal("fullRefreshInterval", 0);
+// How long the instances map type reuses its resource list and instance locations between timed refreshes...
+var instanceSourceCacheMinutes = getBetterMapGlobal("instanceSourceCacheMinutes", 30);
 var showMapTiltControls = getBetterMapGlobal("showMapTiltControls", false);
 var mapTilt = getBetterMapGlobal("mapTilt", 0);
 var mapHeading = getBetterMapGlobal("mapHeading", 0);
@@ -3776,75 +3782,175 @@ async function fetchPaginatedLMItems({ resourcePath, buildQueryParams, signal, l
 	return { items, total };
 }
 
-// Resolved device/datasource pairs for the instances map type, reused between timed refreshes...
+// Device list, datasource id and located instances for the instances map type, reused between timed refreshes...
 var _instanceSourceCache = null;
 
-// Function to fetch the configured datasource's instances, with their parent devices, as map items...
-async function fetchInstanceItems({ buildDeviceQuery, signal, reuseSources }) {
-	const datasourceName = mapInstanceDatasource.replace(/"/g, "");
-	const cacheKey = groupPathFilter + "|" + datasourceName;
-	let sources;
-	if (reuseSources && _instanceSourceCache && _instanceSourceCache.key === cacheKey) {
-		sources = _instanceSourceCache.sources;
-	} else {
-		const deviceResult = await fetchPaginatedLMItems({
-			resourcePath: "/device/devices",
-			buildQueryParams: buildDeviceQuery,
-			signal,
-			label: "Updating",
-		});
+// Function to build a map item from one instance of the configured datasource...
+function buildInstanceItem(instance, source, ddsId) {
+	const instanceName = instance.displayName || instance.name || String(instance.id);
+	return {
+		id: `${source.deviceId}-${ddsId}-${instance.id}`,
+		instanceId: instance.id,
+		name: instanceName,
+		displayName: instanceName,
+		description: instance.description || "",
+		alertStatus: instance.alertStatus,
+		sdtStatus: instance.sdtStatus,
+		customProperties: instance.customProperties || [],
+		autoProperties: instance.autoProperties || [],
+		systemProperties: instance.systemProperties || [],
+		deviceId: source.deviceId,
+		deviceDisplayName: source.deviceName,
+		ddsId: ddsId,
+	};
+}
 
-		// A ddsId of undefined means the device has not been checked for the datasource yet...
-		sources = deviceResult.items.map(device => ({ deviceId: device.id, deviceName: device.displayName || device.name, ddsId: undefined }));
-		_instanceSourceCache = { key: cacheKey, sources };
+// Function to list the devices that have the configured datasource, limited by the Group filter...
+async function resolveInstanceSources({ datasourceName, buildDeviceQuery, signal }) {
+	// Ask LogicMonitor which devices have the datasource, and fall back to the per-device lookup on any problem...
+	try {
+		const dsData = await LMClient({
+			resourcePath: "/setting/datasources",
+			queryParams: `?v=3&size=1&fields=id,name&filter=${encodeURIComponent('name:"' + datasourceName + '"')}`,
+			httpVerb: "GET",
+			signal,
+		});
+		const datasourceId = dsData && Array.isArray(dsData.items) && dsData.items.length > 0 ? dsData.items[0].id : null;
+
+		if (datasourceId !== null && datasourceId !== undefined) {
+			const dsDevices = await fetchPaginatedLMItems({
+				resourcePath: `/setting/datasources/${datasourceId}/devices`,
+				buildQueryParams: (off) => `?v=3&size=1000&offset=${off}`,
+				signal,
+				label: "Updating",
+			});
+			let devices = dsDevices.items.filter(device => device.hasActiveInstance !== false);
+
+			// The Group filter limits which resources are queried...
+			if (groupPathFilter !== "*") {
+				const groupResult = await fetchPaginatedLMItems({
+					resourcePath: "/device/devices",
+					buildQueryParams: buildDeviceQuery,
+					signal,
+					label: "Updating",
+				});
+				const allowedIds = new Set(groupResult.items.map(device => device.id));
+				devices = devices.filter(device => allowedIds.has(device.id));
+			}
+
+			return {
+				datasourceId,
+				sources: devices.map(device => ({ deviceId: device.id, deviceName: device.displayName || device.name, ddsId: undefined })),
+			};
+		}
+	} catch (error) {
+		if (error.name === 'AbortError') throw error;
+		console.warn(`Map ${widgetID}: Datasource device lookup failed, checking each resource instead.`, error);
 	}
 
+	const deviceResult = await fetchPaginatedLMItems({
+		resourcePath: "/device/devices",
+		buildQueryParams: buildDeviceQuery,
+		signal,
+		label: "Updating",
+	});
+
+	// A ddsId of undefined means the device has not been checked for the datasource yet...
+	return {
+		datasourceId: null,
+		sources: deviceResult.items.map(device => ({ deviceId: device.id, deviceName: device.displayName || device.name, ddsId: undefined })),
+	};
+}
+
+// Function to fetch the configured datasource's instances, with their parent devices, as map items...
+// (The device list is reused until it expires. While it is reused, instances are fetched without their properties.)...
+async function fetchInstanceItems({ buildDeviceQuery, signal, useCache }) {
+	const datasourceName = mapInstanceDatasource.replace(/"/g, "");
+	const cacheKey = groupPathFilter + "|" + datasourceName;
+	const ttlMs = Math.max(0, Number(instanceSourceCacheMinutes) || 0) * 60000;
+	const cacheValid = !!(useCache && _instanceSourceCache && _instanceSourceCache.key === cacheKey && Date.now() - _instanceSourceCache.fetchedAt < ttlMs);
+
+	if (!cacheValid) {
+		const resolved = await resolveInstanceSources({ datasourceName, buildDeviceQuery, signal });
+		_instanceSourceCache = { key: cacheKey, fetchedAt: Date.now(), datasourceId: resolved.datasourceId, sources: resolved.sources, seen: new Map() };
+	}
+
+	const cache = _instanceSourceCache;
+	const sources = cache.sources;
+	const quickPath = cache.datasourceId !== null;
 	const items = [];
 	let nextIndex = 0;
 	let devicesDone = 0;
+	let lastStatusAt = 0;
 
 	// Function to look up one device's instances of the datasource and add the located ones to the results...
-	async function loadDeviceInstances(source) {
+	async function loadDeviceInstances(source, slim) {
 		try {
-			if (source.ddsId === undefined) {
-				const ddsData = await LMClient({
-					resourcePath: `/device/devices/${source.deviceId}/devicedatasources`,
-					queryParams: `?v=3&size=1&fields=id&filter=${encodeURIComponent('dataSourceName:"' + datasourceName + '"')}`,
-					httpVerb: "GET",
-					signal,
-				});
-				source.ddsId = ddsData && Array.isArray(ddsData.items) && ddsData.items.length > 0 ? ddsData.items[0].id : null;
+			let instancePath;
+			let buildInstanceQuery;
+
+			if (quickPath) {
+				instancePath = `/device/devices/${source.deviceId}/instances`;
+				const filterParam = encodeURIComponent("dataSourceId:" + cache.datasourceId);
+				const fieldsParam = slim ? "&fields=id,name,displayName,description,alertStatus,sdtStatus,deviceDataSourceId" : "";
+				buildInstanceQuery = (off) => `?v=3&size=1000&offset=${off}&filter=${filterParam}${fieldsParam}`;
+			} else {
+				if (source.ddsId === undefined) {
+					const ddsData = await LMClient({
+						resourcePath: `/device/devices/${source.deviceId}/devicedatasources`,
+						queryParams: `?v=3&size=1&fields=id&filter=${encodeURIComponent('dataSourceName:"' + datasourceName + '"')}`,
+						httpVerb: "GET",
+						signal,
+					});
+					source.ddsId = ddsData && Array.isArray(ddsData.items) && ddsData.items.length > 0 ? ddsData.items[0].id : null;
+				}
+
+				if (source.ddsId === null) return;
+
+				instancePath = `/device/devices/${source.deviceId}/devicedatasources/${source.ddsId}/instances`;
+				buildInstanceQuery = (off) => `?v=3&size=1000&offset=${off}`;
 			}
 
-			if (source.ddsId === null) return;
 			const instanceResult = await fetchPaginatedLMItems({
-				resourcePath: `/device/devices/${source.deviceId}/devicedatasources/${source.ddsId}/instances`,
-				buildQueryParams: (off) => `?v=3&size=1000&offset=${off}`,
+				resourcePath: instancePath,
+				buildQueryParams: buildInstanceQuery,
 				signal,
 				label: "Instances",
 				quiet: true,
 			});
 
+			// Function to build the cache key for one instance...
+			const keyFor = (instance) => `${source.deviceId}-${quickPath ? instance.deviceDataSourceId : source.ddsId}-${instance.id}`;
+
+			// A new instance has no cached location, so this resource is fetched again with its properties...
+			if (slim && instanceResult.items.some(instance => !cache.seen.has(keyFor(instance)))) {
+				return loadDeviceInstances(source, false);
+			}
+
 			for (const instance of instanceResult.items) {
-				const instanceName = instance.displayName || instance.name || String(instance.id);
-				const item = {
-					id: `${source.deviceId}-${source.ddsId}-${instance.id}`,
-					instanceId: instance.id,
-					name: instanceName,
-					displayName: instanceName,
-					description: instance.description || "",
-					alertStatus: instance.alertStatus,
-					sdtStatus: instance.sdtStatus,
-					customProperties: instance.customProperties || [],
-					autoProperties: instance.autoProperties || [],
-					systemProperties: instance.systemProperties || [],
-					deviceId: source.deviceId,
-					deviceDisplayName: source.deviceName,
-					ddsId: source.ddsId,
-				};
+				const key = keyFor(instance);
+
+				if (slim) {
+					const cached = cache.seen.get(key);
+					if (cached) {
+						const instanceName = instance.displayName || instance.name || String(instance.id);
+						items.push(Object.assign({}, cached, {
+							name: instanceName,
+							displayName: instanceName,
+							description: instance.description || "",
+							alertStatus: instance.alertStatus,
+							sdtStatus: instance.sdtStatus,
+						}));
+					}
+					continue;
+				}
+
+				const item = buildInstanceItem(instance, source, quickPath ? instance.deviceDataSourceId : source.ddsId);
 
 				// Only instances with a value in the location property can be plotted...
-				if (findLocationFromItem(item, mapLocationProperty).address.trim() !== "") {
+				const located = findLocationFromItem(item, mapLocationProperty).address.trim() !== "";
+				cache.seen.set(key, located ? item : null);
+				if (located) {
 					items.push(item);
 				}
 			}
@@ -3859,9 +3965,13 @@ async function fetchInstanceItems({ buildDeviceQuery, signal, reuseSources }) {
 		while (nextIndex < sources.length) {
 			if (signal && signal.aborted) return;
 			const source = sources[nextIndex++];
-			await loadDeviceInstances(source);
+			await loadDeviceInstances(source, cacheValid && quickPath);
 			devicesDone++;
-			if (_dom.refreshStatusArea) {
+
+			// The progress text is only rewritten a few times a second...
+			const now = Date.now();
+			if (_dom.refreshStatusArea && (devicesDone === sources.length || now - lastStatusAt > 250)) {
+				lastStatusAt = now;
 				_dom.refreshStatusArea.innerHTML = loadingSpinner + "&nbsp;Updating: " + devicesDone + " of " + sources.length + " resources checked";
 			}
 		}
@@ -4034,7 +4144,7 @@ async function refreshGroupData(timedRefresh = false, respectAutoZoom = false) {
 			const instanceItems = await fetchInstanceItems({
 				buildDeviceQuery: (off) => buildLocationQuery(off, primaryPropSource, queryCtx),
 				signal: refreshSignal,
-				reuseSources: !fullRefresh,
+				useCache: timedRefresh,
 			});
 
 			groupData = instanceItems.filter(matchesSelectedSeverity);
@@ -5111,8 +5221,8 @@ function buildSidebarItems() {
 		const cached = cachedAddresses[item.id];
 
 		const props = [];
-		// An instance's description is listed first, without a label...
-		if (mapSourceType === "instances" && item.description) {
+		// An instance's description is listed first, without a label, unless it just repeats the name shown...
+		if (mapSourceType === "instances" && item.description && item.description.trim().toLowerCase() !== String(item.displayName || item.name || "").trim().toLowerCase()) {
 			props.push({ name: "", value: item.description });
 		}
 
