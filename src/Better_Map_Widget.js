@@ -2421,8 +2421,9 @@ function closeAllInfoWindows(opts) {
 }
 
 // Function to find a named property from an item's property arrays in priority order...
+// (An item's own properties win over inherited ones, and an instance's parent resource properties come last.)...
 function findItemProperty(item, propName, sources) {
-	if (!sources) sources = ['customProperties', 'inheritedProperties', 'autoProperties'];
+	if (!sources) sources = ['customProperties', 'autoProperties', 'systemProperties', 'inheritedProperties', 'resourceProperties'];
 	for (const source of sources) {
 		const props = item[source];
 		if (!props) continue;
@@ -3802,6 +3803,8 @@ function buildInstanceItem(instance, source, ddsId) {
 		deviceId: source.deviceId,
 		deviceDisplayName: source.deviceName,
 		ddsId: ddsId,
+		// The parent resource's own and inherited properties, for display only...
+		resourceProperties: source.resourceProperties || [],
 	};
 }
 
@@ -3882,6 +3885,7 @@ async function fetchInstanceItems({ buildDeviceQuery, signal, useCache }) {
 	let nextIndex = 0;
 	let devicesDone = 0;
 	let lastStatusAt = 0;
+	const wantResourceProps = !!pollInheritedLocations && String(displayProps || "").trim() !== "";
 
 	// Function to look up one device's instances of the datasource and add the located ones to the results...
 	async function loadDeviceInstances(source, slim) {
@@ -3918,6 +3922,24 @@ async function fetchInstanceItems({ buildDeviceQuery, signal, useCache }) {
 				label: "Instances",
 				quiet: true,
 			});
+
+			// The parent resource's properties are fetched once per resource whenever full details are loaded...
+			if (!slim && wantResourceProps && source.resourceProperties === undefined) {
+				try {
+					const deviceData = await LMClient({
+						resourcePath: `/device/devices/${source.deviceId}`,
+						queryParams: "?v=3&fields=id,customProperties,inheritedProperties",
+						httpVerb: "GET",
+						signal,
+					});
+					// The resource's own properties come first so they win over inherited ones...
+					source.resourceProperties = [...((deviceData && deviceData.customProperties) || []), ...((deviceData && deviceData.inheritedProperties) || [])];
+				} catch (error) {
+					if (error.name === 'AbortError') throw error;
+					console.warn(`Map ${widgetID}: Could not load properties for device ${source.deviceId}.`, error);
+					source.resourceProperties = [];
+				}
+			}
 
 			// Function to build the cache key for one instance...
 			const keyFor = (instance) => `${source.deviceId}-${quickPath ? instance.deviceDataSourceId : source.ddsId}-${instance.id}`;
