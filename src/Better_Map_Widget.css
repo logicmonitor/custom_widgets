@@ -397,6 +397,7 @@ body {
 }
 #configureDefaultsPopup h2 {
 	margin: 0 0 8px 0;
+	font-size: 18px;
 }
 #configureDefaultsIntro {
 	margin: 0 0 10px 0;
@@ -457,6 +458,7 @@ body {
 #configureDefaultsRows .cdLabel {
 	grid-column: 1 / -1;
 	font-weight: bold;
+	font-size: 0.95em;
 }
 #configureDefaultsRows .cdControl {
 	display: flex;
