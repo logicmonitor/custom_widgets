@@ -865,10 +865,13 @@
 		border-radius: 8px;
 		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
 		padding: 20px 24px;
-		width: 760px;
+		width: 420px;
 		max-width: 96%;
-		max-height: 90vh;
-		overflow-y: auto;
+		max-height: 90%;
+		display: flex;
+		flex-direction: column;
+		box-sizing: border-box;
+		overflow: hidden;
 		position: relative;
 		font-size: 0.9em;
 		color: rgb(20, 29, 48);
@@ -879,33 +882,68 @@
 	#configureDefaultsIntro {
 		margin: 0 0 10px 0;
 		color: #555;
+		flex: 0 0 auto;
 	}
 	#configureDefaultsCloseBtn {
 		position: absolute;
 		top: 8px;
 		right: 12px;
+		width: fit-content;
 		background: none;
 		border: none;
 		font-size: 20px;
 		cursor: pointer;
 		color: #888;
 		line-height: 1;
+		padding: 0;
 	}
 	#configureDefaultsCloseBtn:hover {
 		color: #333;
 	}
+	#configureDefaultsTable {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		border-top: 1px solid #ddd;
+		border-bottom: 1px solid #ddd;
+	}
+	#configureDefaultsHeader {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 90px;
+		gap: 0 12px;
+		align-items: end;
+		padding: 6px 0;
+		background: #f5f5f5;
+		border-bottom: 1px solid #ccc;
+		font-weight: bold;
+		font-size: 12px;
+	}
+	#configureDefaultsHeader span:last-child {
+		text-align: center;
+	}
 	#configureDefaultsRows .cdRow {
 		display: grid;
-		grid-template-columns: minmax(160px, 1fr) minmax(200px, 1.2fr) auto;
-		gap: 6px 12px;
+		grid-template-columns: minmax(0, 1fr) 90px;
+		gap: 4px 12px;
 		align-items: center;
-		padding: 5px 0;
+		padding: 8px 0;
 		border-bottom: 1px solid #eee;
+	}
+	#configureDefaultsRows .cdRow:last-child {
+		border-bottom: none;
+	}
+	#configureDefaultsRows .cdLabel {
+		grid-column: 1 / -1;
+		font-weight: bold;
 	}
 	#configureDefaultsRows .cdControl {
 		display: flex;
 		align-items: center;
 		gap: 6px;
+		min-width: 0;
 	}
 	#configureDefaultsRows select, #configureDefaultsRows input[type="text"], #configureDefaultsRows input[type="number"] {
 		height: 28px;
@@ -923,13 +961,15 @@
 		white-space: nowrap;
 	}
 	#configureDefaultsRows .cdApply {
-		display: inline-flex;
+		display: flex;
+		justify-content: center;
 		align-items: center;
-		white-space: nowrap;
-		font-size: 12px;
 	}
 	#configureDefaultsStatus {
+		flex: 0 0 auto;
 		margin-top: 10px;
+		max-height: 20vh;
+		overflow-y: auto;
 	}
 	#configureDefaultsStatus .cdStatusOk {
 		color: #2e7d32;
@@ -939,7 +979,9 @@
 		font-weight: bold;
 	}
 	#configureDefaultsButtons {
+		flex: 0 0 auto;
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 		margin-top: 12px;
 	}
@@ -1953,8 +1995,8 @@
 			<div id="configureDefaultsPopup">
 				<button id="configureDefaultsCloseBtn" type="button" data-bmw-action="closeConfigureDefaults">&times;</button>
 				<h2>Configure defaults</h2>
-				<p id="configureDefaultsIntro">Choose how this map starts. Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard).</p>
-				<div id="configureDefaultsRows"></div>
+				<p id="configureDefaultsIntro">Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard). Refer to the <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">widget documentation</a> for more information on these options.</p>
+				<div id="configureDefaultsTable"><div id="configureDefaultsHeader"><span>Widget Options</span><span>Apply for Everyone</span></div><div id="configureDefaultsRows"></div></div>
 				<div id="configureDefaultsStatus"></div>
 				<div id="configureDefaultsButtons">
 					<button id="configureDefaultsSaveButton" type="button" data-bmw-action="saveConfigureDefaults">Save</button>
@@ -2245,7 +2287,7 @@ if (window.RProfiler) {
 		{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } },
 		{
 			token: "MapShowWeather",
-			label: "Show weather on load",
+			label: "Show weather source",
 			type: "select",
 			choices: [["no", "No weather"], ["global", "Global Radar"], ["nexrad", "US NEXRAD Radar"], ["xweather", "Xweather Global Radar"], ["openweather", "OpenWeather Radar"]],
 			readVar: function() {
@@ -2703,8 +2745,8 @@ if (window.RProfiler) {
 			applyWrap.title = "Also update the dashboard's " + opt.token + " token so this applies to everyone (requires permission to edit the dashboard)";
 		}
 
+		apply.setAttribute("aria-label", "Apply for everyone: " + opt.label);
 		applyWrap.appendChild(apply);
-		applyWrap.appendChild(document.createTextNode(" Apply for everyone"));
 		row.appendChild(applyWrap);
 
 		_configureDefaultsRows.push({ opt: opt, control: control, apply: apply });

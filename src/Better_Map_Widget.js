@@ -937,8 +937,8 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 		<div id="configureDefaultsPopup">
 			<button id="configureDefaultsCloseBtn" type="button" data-bmw-action="closeConfigureDefaults">&times;</button>
 			<h2>Configure defaults</h2>
-			<p id="configureDefaultsIntro">Choose how this map starts. Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard).</p>
-			<div id="configureDefaultsRows"></div>
+			<p id="configureDefaultsIntro">Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard). Refer to the <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">widget documentation</a> for more information on these options.</p>
+			<div id="configureDefaultsTable"><div id="configureDefaultsHeader"><span>Widget Options</span><span>Apply for Everyone</span></div><div id="configureDefaultsRows"></div></div>
 			<div id="configureDefaultsStatus"></div>
 			<div id="configureDefaultsButtons">
 				<button id="configureDefaultsSaveButton" type="button" data-bmw-action="saveConfigureDefaults">Save</button>
@@ -994,7 +994,7 @@ var __LMBMW_CONFIG_OPTIONS = [
 	{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } },
 	{
 		token: "MapShowWeather",
-		label: "Show weather on load",
+		label: "Show weather source",
 		type: "select",
 		choices: [["no", "No weather"], ["global", "Global Radar"], ["nexrad", "US NEXRAD Radar"], ["xweather", "Xweather Global Radar"], ["openweather", "OpenWeather Radar"]],
 		readVar: function() {
@@ -2386,8 +2386,8 @@ function buildConfigureDefaultsRow(opt, currentValue) {
 		applyWrap.title = "Also update the dashboard's " + opt.token + " token so this applies to everyone (requires permission to edit the dashboard)";
 	}
 
+	apply.setAttribute("aria-label", "Apply for everyone: " + opt.label);
 	applyWrap.appendChild(apply);
-	applyWrap.appendChild(document.createTextNode(" Apply for everyone"));
 	row.appendChild(applyWrap);
 
 	_configureDefaultsRows.push({ opt: opt, control: control, apply: apply });
