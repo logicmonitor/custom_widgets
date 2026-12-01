@@ -347,6 +347,141 @@ body {
 #releaseNotesButton:hover {
 	background-color: #f0f0f0;
 }
+#configureDefaultsButton {
+	height: 30px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-left: 6px;
+	background-color: white;
+	border: 1px solid #ccc;
+	border-radius: 3px;
+	cursor: pointer;
+	padding: 0 6px;
+	font-size: 12px;
+	white-space: nowrap;
+}
+#configureDefaultsButton:hover {
+	background-color: #f0f0f0;
+}
+#configureDefaultsOverlay {
+	display: none;
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	background: rgba(0, 0, 0, 0.4);
+	z-index: 10000;
+	justify-content: center;
+	align-items: center;
+}
+#configureDefaultsOverlay.visible {
+	display: flex;
+}
+#configureDefaultsPopup {
+	background: white;
+	border-radius: 8px;
+	box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+	padding: 20px 24px;
+	width: 760px;
+	max-width: 96%;
+	max-height: 90vh;
+	overflow-y: auto;
+	position: relative;
+	font-size: 0.9em;
+	color: rgb(20, 29, 48);
+}
+#configureDefaultsPopup h2 {
+	margin: 0 0 8px 0;
+}
+#configureDefaultsIntro {
+	margin: 0 0 10px 0;
+	color: #555;
+}
+#configureDefaultsCloseBtn {
+	position: absolute;
+	top: 8px;
+	right: 12px;
+	background: none;
+	border: none;
+	font-size: 20px;
+	cursor: pointer;
+	color: #888;
+	line-height: 1;
+}
+#configureDefaultsCloseBtn:hover {
+	color: #333;
+}
+#configureDefaultsRows .cdRow {
+	display: grid;
+	grid-template-columns: minmax(160px, 1fr) minmax(200px, 1.2fr) auto;
+	gap: 6px 12px;
+	align-items: center;
+	padding: 5px 0;
+	border-bottom: 1px solid #eee;
+}
+#configureDefaultsRows .cdControl {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+#configureDefaultsRows select, #configureDefaultsRows input[type="text"], #configureDefaultsRows input[type="number"] {
+	height: 28px;
+	width: 100%;
+	box-sizing: border-box;
+	border: 1px solid #ddd;
+	border-radius: 5px;
+	padding: 0 6px;
+	font-size: 12px;
+	background-color: #fff;
+}
+#configureDefaultsRows .cdDefaultHint {
+	color: #777;
+	font-size: 11px;
+	white-space: nowrap;
+}
+#configureDefaultsRows .cdApply {
+	display: inline-flex;
+	align-items: center;
+	white-space: nowrap;
+	font-size: 12px;
+}
+#configureDefaultsStatus {
+	margin-top: 10px;
+}
+#configureDefaultsStatus .cdStatusOk {
+	color: #2e7d32;
+}
+#configureDefaultsStatus .cdStatusError {
+	color: #c62828;
+	font-weight: bold;
+}
+#configureDefaultsButtons {
+	display: flex;
+	gap: 8px;
+	margin-top: 12px;
+}
+#configureDefaultsButtons button {
+	height: 30px;
+	padding: 0 14px;
+	background-color: white;
+	border: 1px solid #ccc;
+	border-radius: 3px;
+	cursor: pointer;
+}
+#configureDefaultsButtons button:hover:not(:disabled) {
+	background-color: #f0f0f0;
+}
+#configureDefaultsSaveButton {
+	background-color: #1976d2 !important;
+	color: white;
+	border-color: #1976d2 !important;
+}
+#configureDefaultsSaveButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
 #releaseNotesOverlay {
 	display: none;
 	position: fixed;

@@ -8,10 +8,14 @@
 // * Easy toggling of weather layers...
 // * Quick & easy filtering of what's displayed on the map...
 // ------------------------------------------------------------...
-var version = "3.87 CDN";
+var version = "3.88 CDN";
 var releaseNotes = `
 	<h2>Release Notes</h2>
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
+	<h3>Version 3.88</h3>
+	<ul>
+		<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission. Choosing a default value removes that setting.</li>
+	</ul>
 	<h3>Version 3.87</h3>
 	<ul>
 		<li>Optimized refresh of instance data.</li>
@@ -890,14 +894,18 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 							</span>
 						</span>
 					</span>
-				</span>
-				<span id="markerStyleOptions">
-					<span data-title="Shape of map markers for monitored items">
-						<select id="markerStyleSelect">
-									<option value="pins">Pins</option>
-									<option value="circles">Circles</option>
-								</select>
+					<span id="markerStyleOptions">
+						<span data-title="Shape of map markers for monitored items">
+							<select id="markerStyleSelect">
+										<option value="pins">Pins</option>
+										<option value="circles">Circles</option>
+									</select>
+						</span>
 					</span>
+					<button id="configureDefaultsButton" type="button" data-title="Configure this widget's default settings" data-bmw-action="showConfigureDefaults">
+						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="18" width="18" class="toolbar-icon-vcenter"><path fill="#555" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+						<span>Configure defaults</span>
+					</button>
 				</span>
 				<button id="releaseNotesButton" type="button" data-title="View release notes" data-bmw-action="showReleaseNotes">
 					<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" height="22" width="22"><!--!Font Awesome Free v7.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C178.6 64 64 178.6 64 320C64 461.4 178.6 576 320 576zM288 224C288 206.3 302.3 192 320 192C337.7 192 352 206.3 352 224C352 241.7 337.7 256 320 256C302.3 256 288 241.7 288 224zM280 288L328 288C341.3 288 352 298.7 352 312L352 400L360 400C373.3 400 384 410.7 384 424C384 437.3 373.3 448 360 448L280 448C266.7 448 256 437.3 256 424C256 410.7 266.7 400 280 400L304 400L304 336L280 336C266.7 336 256 325.3 256 312C256 298.7 266.7 288 280 288z"/></svg>
@@ -923,6 +931,21 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 			<button id="releaseNotesCloseBtn" data-bmw-action="closeReleaseNotes">&times;</button>
 			<div id="releaseNotesContent">${releaseNotes}</div>
 		</div>
+	</div>
+
+	<div id="configureDefaultsOverlay" data-bmw-action="closeConfigureDefaults" data-bmw-self-only="true">
+		<div id="configureDefaultsPopup">
+			<button id="configureDefaultsCloseBtn" type="button" data-bmw-action="closeConfigureDefaults">&times;</button>
+			<h2>Configure defaults</h2>
+			<p id="configureDefaultsIntro">Choose how this map starts. Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard).</p>
+			<div id="configureDefaultsRows"></div>
+			<div id="configureDefaultsStatus"></div>
+			<div id="configureDefaultsButtons">
+				<button id="configureDefaultsSaveButton" type="button" data-bmw-action="saveConfigureDefaults">Save</button>
+				<button id="configureDefaultsCancelButton" type="button" data-bmw-action="closeConfigureDefaults">Close</button>
+				<button id="configureDefaultsReloadButton" type="button" data-bmw-action="reloadConfigureDefaults" style="display: none;">Reload to apply</button>
+			</div>
+		</div>
 	</div>`;
 
 // ------------------------------------------------------------
@@ -930,6 +953,92 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 var __LMBMW_ALLOWED_OVERLAY_VALUES = ["none", "wildfires", "us-poweroutages", "earthquakes", "us-flooding", "hurricanes"];
 var __LMBMW_ALLOWED_WEATHER_TYPES = ["radar", "nexrad-n0q-900913", "xweather", "openweather"];
 var __LMBMW_ALLOWED_SOURCE_TYPES = ["groups", "resources", "services", "instances"];
+var __LMBMW_STYLE_CHOICES = [["silverblue", "Silver Blue"], ["silver", "Silver"], ["standard", "Standard"], ["dark", "Dark"], ["aubergine", "Aubergine"], ["grey", "Grey"], ["satellite", "Satellite"], ["satellite-light", "Satellite (light)"]];
+var __LMBMW_ALLOWED_STYLE_VALUES = __LMBMW_STYLE_CHOICES.map(function(choice) { return choice[0]; });
+var __LMBMW_BOOLEAN_CHOICES = [["false", "No"], ["true", "Yes"]];
+// Maps the weatherType dropdown values onto the words the MapShowWeather token accepts...
+var __LMBMW_WEATHER_TYPE_TO_CHOICE = { "radar": "global", "nexrad-n0q-900913": "nexrad", "xweather": "xweather", "openweather": "openweather" };
+var __LMBMW_WEATHER_CHOICE_TO_TYPE = { "global": "radar", "nexrad": "nexrad-n0q-900913", "xweather": "xweather", "openweather": "openweather" };
+
+// Function to convert a loosely typed setting (boolean, "true", "yes", "on", "1") to a boolean...
+function toBooleanSetting(value) {
+	if (typeof value === "boolean") return value;
+	const lower = String(value).trim().toLowerCase();
+	return lower === "true" || lower === "yes" || lower === "1" || lower === "on";
+}
+
+// Every setting the "Configure defaults" dialog can change. Each entry ties a dashboard token to the saved-preference (cookie) key that overrides it...
+// type: control shown in the dialog. kind: how the cookie stores the value. invert: the cookie holds the opposite of the token (e.g. showCleared vs MapIgnoreCleared). readVar: reads the current value of the matching variable as a string...
+var __LMBMW_CONFIG_OPTIONS = [
+	{ token: "MapSourceType", label: "Map type", type: "select", choices: [["groups", "Groups"], ["resources", "Resources"], ["services", "Services"], ["instances", "Instances"]], cookieKey: "mapSourceType", kind: "string", readVar: function() { return String(mapSourceType).toLowerCase(); } },
+	{ token: "MapInstanceDatasource", label: "Instance datasource name", type: "text", cookieKey: "mapInstanceDatasource", kind: "string", readVar: function() { return String(mapInstanceDatasource || "").trim(); } },
+	{ token: "MapLocationProperty", label: "Location property", type: "text", cookieKey: "mapLocationProperty", kind: "string", readVar: function() { return String(mapLocationProperty); } },
+	{ token: "MapGroupPathFilter", label: "Group path filter", type: "text", cookieKey: "groupPathFilter", kind: "string", readVar: function() { return String(groupPathFilter); } },
+	{ token: "MapDisplayProperties", label: "Properties to display (comma-delimited)", type: "text", cookieKey: "displayProps", kind: "string", readVar: function() { return String(displayProps); } },
+	{ token: "MapStyle", label: "Map style", type: "select", choices: __LMBMW_STYLE_CHOICES, cookieKey: "mapStyle", kind: "string", readVar: function() { return String(mapStyle).toLowerCase(); } },
+	{ token: "MapMarkerStyle", label: "Marker style", type: "select", choices: [["pins", "Pins"], ["circles", "Circles"]], cookieKey: "markerStyle", kind: "string", readVar: function() { return markerStyle === "circles" ? "circles" : "pins"; } },
+	{ token: "MapShowRoadLabels", label: "Show road labels", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showRoadLabels", kind: "bool", readVar: function() { return String(toBooleanSetting(showRoadLabels)); } },
+	{ token: "MapShowTiltControls", label: "Show map tilt/rotation controls", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapTiltControls", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapTiltControls)); } },
+	{ token: "MapDisableClustering", label: "Disable marker clustering", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "disableClustering", kind: "bool", readVar: function() { return String(toBooleanSetting(disableClustering)); } },
+	{ token: "HideMapOptions", label: "Hide the options bar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "hideMapOptionsByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(hideMapOptionsByDefault)); } },
+	{ token: "ShowMapSidebar", label: "Show the sidebar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapSidebarByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapSidebarByDefault)); } },
+	{ token: "AutoResetMapOnRefresh", label: "Auto-zoom on refresh", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "autoResetMapOnRefresh", kind: "bool", readVar: function() { return String(toBooleanSetting(autoResetMapOnRefresh)); } },
+	{ token: "MapIgnoreCleared", label: "Hide items with no alerts", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCleared", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCleared)); } },
+	{ token: "MapIgnoreWarnings", label: "Hide items in Warning", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showWarnings", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showWarnings)); } },
+	{ token: "MapIgnoreErrors", label: "Hide items in Error", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showErrors", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showErrors)); } },
+	{ token: "MapIgnoreCriticals", label: "Hide items in Critical", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCriticals", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCriticals)); } },
+	{ token: "MapIgnoreSDT", label: "Hide items in SDT", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showSDT", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showSDT)); } },
+	{ token: "MapOnlyShowConnectedItems", label: "Only show items with connections", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showOnlyConnected", kind: "bool", readVar: function() { return String(toBooleanSetting(showOnlyConnected)); } },
+	{ token: "MapShowConnectingLines", label: "Show connecting lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showConnections", kind: "bool", readVar: function() { return String(toBooleanSetting(showConnections)); } },
+	{ token: "MapUseGeodesicLines", label: "Use geodesic (great circle) lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "useGeodesicLines", kind: "bool", readVar: function() { return String(toBooleanSetting(useGeodesicLines)); } },
+	{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } },
+	{
+		token: "MapShowWeather",
+		label: "Show weather on load",
+		type: "select",
+		choices: [["no", "No weather"], ["global", "Global Radar"], ["nexrad", "US NEXRAD Radar"], ["xweather", "Xweather Global Radar"], ["openweather", "OpenWeather Radar"]],
+		readVar: function() {
+			const v = String(showWeatherDefault).toLowerCase();
+			return __LMBMW_WEATHER_CHOICE_TO_TYPE[v] ? v : "no";
+		},
+		// Choices that need an API key which has not been provided...
+		unavailable: function(choice) {
+			return (choice === "xweather" && (!xweatherAPIID || !xweatherAPIKey)) || (choice === "openweather" && !openWeatherAPIKey);
+		},
+		cookieGet: function(o) {
+			if (typeof o.weather !== "boolean") return undefined;
+			if (!o.weather) return "no";
+			const baseline = typeof __LMBMW_BASELINE_VALUES !== "undefined" ? __LMBMW_BASELINE_VALUES.MapShowWeather : "no";
+			return __LMBMW_WEATHER_TYPE_TO_CHOICE[o.weatherType] || (baseline !== "no" ? baseline : "global");
+		},
+		cookieSet: function(o, value) {
+			if (value === "no") {
+				o.weather = false;
+			} else {
+				o.weather = true;
+				o.weatherType = __LMBMW_WEATHER_CHOICE_TO_TYPE[value];
+			}
+
+		},
+		cookieClear: function(o) {
+			delete o.weather;
+			delete o.weatherType;
+		}
+	},
+	{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } }
+];
+
+// Function to read the current value of every configurable setting from the widget's variables...
+function getConfigOptionValues() {
+	const values = {};
+	__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+		values[opt.token] = opt.readVar();
+	});
+	return values;
+}
+
+// The widget's built-in defaults, captured before any dashboard token or saved preference is applied...
+var __LMBMW_DEFAULT_VALUES = getConfigOptionValues();
 
 // Capture information from specific dashboard tokens we'll be using...
 // (Like any token inserted into the Text widget, LogicMonitor automatically inserts these token values as the page is being rendered so Javascript is able to pick them as if the values were there originally. If a token isn't set then the variable's value will be literally what's shown below, including the double-hashtags.).
@@ -1364,6 +1473,82 @@ function syncAdditionalOverlayVarFromSelect() {
 	if (__LMBMW_ALLOWED_OVERLAY_VALUES.indexOf(selected) >= 0) {
 		additionalOverlayOption = selected;
 	}
+}
+
+// Function to apply saved preferences for settings that have no toolbar control (they are read before the map is built)...
+function applyExtendedCookieOptions() {
+	const o = readMapOptionsCookieObject();
+	if (!o) return;
+
+	if (typeof o.mapStyle === "string" && __LMBMW_ALLOWED_STYLE_VALUES.indexOf(o.mapStyle) >= 0) mapStyle = o.mapStyle;
+	if (typeof o.showRoadLabels === "boolean") showRoadLabels = o.showRoadLabels ? "yes" : "off";
+	if (typeof o.showMapTiltControls === "boolean") showMapTiltControls = o.showMapTiltControls;
+	if (typeof o.disableClustering === "boolean") disableClustering = o.disableClustering;
+	if (typeof o.hideMapOptionsByDefault === "boolean") hideMapOptionsByDefault = o.hideMapOptionsByDefault;
+	if (typeof o.showMapSidebarByDefault === "boolean") showMapSidebarByDefault = o.showMapSidebarByDefault;
+	if (typeof o.useGeodesicLines === "boolean") useGeodesicLines = o.useGeodesicLines;
+	if (typeof o.parallelConnectionCurvature === "number" && Number.isFinite(o.parallelConnectionCurvature)) {
+		parallelConnectionCurvature = o.parallelConnectionCurvature;
+	}
+
+	if (typeof o.mapLocationProperty === "string" && o.mapLocationProperty.trim() !== "") {
+		mapLocationProperty = o.mapLocationProperty.trim();
+	}
+
+	if (typeof o.displayProps === "string") displayProps = o.displayProps;
+	if (typeof o.mapInstanceDatasource === "string") {
+		mapInstanceDatasource = o.mapInstanceDatasource.trim();
+		// Mapping instances requires a datasource, so fall back to groups when none is configured...
+		if (mapSourceType === "instances" && mapInstanceDatasource === "") {
+			mapSourceType = "groups";
+		}
+
+	}
+
+}
+
+// Function to read one setting's value from a saved-preferences object (undefined when the setting is not saved)...
+function getConfigOptionCookieValue(opt, o) {
+	if (opt.cookieGet) return opt.cookieGet(o);
+	const raw = o[opt.cookieKey];
+	if (opt.kind === "bool") return typeof raw === "boolean" ? String(raw !== !!opt.invert) : undefined;
+	if (opt.kind === "number") return typeof raw === "number" && Number.isFinite(raw) ? String(raw) : undefined;
+	return typeof raw === "string" ? raw : undefined;
+}
+
+// Function to store one setting's value in a saved-preferences object...
+function setConfigOptionCookieValue(opt, o, value) {
+	if (opt.cookieSet) {
+		opt.cookieSet(o, value);
+	} else if (opt.kind === "bool") {
+		o[opt.cookieKey] = (value === "true") !== !!opt.invert;
+	} else if (opt.kind === "number") {
+		o[opt.cookieKey] = Number(value);
+	} else {
+		o[opt.cookieKey] = value;
+	}
+
+}
+
+// Function to remove one setting from a saved-preferences object...
+function clearConfigOptionCookieValue(opt, o) {
+	if (opt.cookieClear) {
+		opt.cookieClear(o);
+	} else {
+		delete o[opt.cookieKey];
+	}
+
+}
+
+// Function to get each setting's value as the user currently sees it (the baseline plus any saved preferences)...
+function getConfigOptionCurrentValues() {
+	const values = Object.assign({}, __LMBMW_BASELINE_VALUES);
+	const o = readMapOptionsCookieObject() || {};
+	__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+		const saved = getConfigOptionCookieValue(opt, o);
+		if (saved !== undefined) values[opt.token] = saved;
+	});
+	return values;
 }
 
 // Function to apply saved toolbar options from the dashboard cookie...
@@ -1866,6 +2051,7 @@ var _dom = {
 	gearIcon: getBetterMapElementById("gearIcon"),
 	gearIconChevron: getBetterMapElementById("gearIconChevron"),
 	releaseNotesOverlay: getBetterMapElementById("releaseNotesOverlay"),
+	configureDefaultsOverlay: getBetterMapElementById("configureDefaultsOverlay"),
 }
 
 // Attach event listeners to elements with data-bmw-action attributes (CSP compliance)...
@@ -1948,6 +2134,11 @@ var pathName = parent.window.location.pathname; // example: "/santaba/uiv4/dashb
 var __LMBMW_DASHBOARD_ID_MATCH = pathName.match(/\/dashboards-(\d+)/i);
 var dashboardID = __LMBMW_DASHBOARD_ID_MATCH ? __LMBMW_DASHBOARD_ID_MATCH[1] : "";
 var widgetID = getContainingWidgetId();
+
+// What the widget uses without any saved preference: the built-in default, or the dashboard token when one is set...
+var __LMBMW_BASELINE_VALUES = getConfigOptionValues();
+// Apply saved preferences for settings that are read before the map is built...
+applyExtendedCookieOptions();
 
 // Note our original tilt & heading values...
 var defaultMapTilt = mapTilt;
@@ -2101,6 +2292,280 @@ var polylines = [];
 let refreshGeneration = 0;
 // Curvature is measured in screen pixels per parallel-link offset. This keeps redundant interface links visible without changing marker placement...
 const parallelConnectionCurveSteps = 8;
+
+// Rows currently shown in the "Configure defaults" dialog, and whether a save is in progress...
+var _configureDefaultsRows = [];
+var _configureDefaultsSaving = false;
+
+// Function to show messages in the "Configure defaults" dialog. Each message is { ok: boolean, text: string }...
+function setConfigureDefaultsStatus(messages) {
+	const statusEl = getBetterMapElementById("configureDefaultsStatus");
+	if (!statusEl) return;
+	statusEl.textContent = "";
+	messages.forEach(function(message) {
+		const line = document.createElement("div");
+		line.className = message.ok ? "cdStatusOk" : "cdStatusError";
+		line.textContent = message.text;
+		statusEl.appendChild(line);
+	});
+}
+
+// Function to build one row (label, control, and "Apply for everyone" checkbox) of the "Configure defaults" dialog...
+function buildConfigureDefaultsRow(opt, currentValue) {
+	const defaultValue = __LMBMW_DEFAULT_VALUES[opt.token];
+	const row = document.createElement("div");
+	row.className = "cdRow";
+
+	const controlId = "cdControl_" + opt.token;
+	const label = document.createElement("label");
+	label.className = "cdLabel";
+	label.setAttribute("for", controlId);
+	label.textContent = opt.label;
+	label.title = "Dashboard token: " + opt.token;
+	row.appendChild(label);
+
+	const controlWrap = document.createElement("span");
+	controlWrap.className = "cdControl";
+	let control;
+	if (opt.type === "select") {
+		control = document.createElement("select");
+		const choices = opt.choices.slice();
+		if (!choices.some(function(choice) { return choice[0] === currentValue; })) {
+			choices.push([currentValue, currentValue]);
+		}
+
+		choices.forEach(function(choice) {
+			const option = document.createElement("option");
+			option.value = choice[0];
+			option.textContent = choice[1] + (choice[0] === defaultValue ? " (default)" : "");
+			if (opt.unavailable && opt.unavailable(choice[0]) && choice[0] !== currentValue) {
+				option.disabled = true;
+				option.textContent += " (API key required)";
+			}
+
+			control.appendChild(option);
+		});
+		control.value = currentValue;
+	} else {
+		control = document.createElement("input");
+		control.type = opt.type === "number" ? "number" : "text";
+		if (opt.type === "number") {
+			control.min = "0";
+			control.max = "120";
+			control.step = "1";
+		}
+
+		control.value = currentValue;
+		control.placeholder = defaultValue === "" ? "(none) (default)" : defaultValue + " (default)";
+		// Show "(default)" beside text boxes whose value matches the default...
+		const hint = document.createElement("span");
+		hint.className = "cdDefaultHint";
+		const updateHint = function() {
+			const typed = control.value.trim();
+			hint.textContent = (typed === defaultValue || (typed === "" && opt.type !== "select")) ? "(default)" : "";
+		};
+		control.addEventListener("input", updateHint);
+		updateHint();
+		controlWrap.appendChild(control);
+		controlWrap.appendChild(hint);
+	}
+
+	control.id = controlId;
+	if (opt.type === "select") controlWrap.appendChild(control);
+	row.appendChild(controlWrap);
+
+	const applyWrap = document.createElement("label");
+	applyWrap.className = "cdApply";
+	const apply = document.createElement("input");
+	apply.type = "checkbox";
+	apply.id = "cdApply_" + opt.token;
+	if (!dashboardID) {
+		apply.disabled = true;
+		applyWrap.title = "The current dashboard could not be determined";
+	} else {
+		applyWrap.title = "Also update the dashboard's " + opt.token + " token so this applies to everyone (requires permission to edit the dashboard)";
+	}
+
+	applyWrap.appendChild(apply);
+	applyWrap.appendChild(document.createTextNode(" Apply for everyone"));
+	row.appendChild(applyWrap);
+
+	_configureDefaultsRows.push({ opt: opt, control: control, apply: apply });
+	return row;
+}
+
+// Function to open the "Configure defaults" dialog, filled with each setting's current value...
+function showConfigureDefaults() {
+	const overlay = getBetterMapElementById("configureDefaultsOverlay");
+	const rowsEl = getBetterMapElementById("configureDefaultsRows");
+	if (!overlay || !rowsEl) return;
+
+	const current = getConfigOptionCurrentValues();
+	rowsEl.textContent = "";
+	_configureDefaultsRows = [];
+	__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+		rowsEl.appendChild(buildConfigureDefaultsRow(opt, current[opt.token]));
+	});
+	setConfigureDefaultsStatus([]);
+	getBetterMapElementById("configureDefaultsReloadButton").style.display = "none";
+	getBetterMapElementById("configureDefaultsSaveButton").disabled = false;
+	overlay.classList.add("visible");
+}
+
+// Function to close the "Configure defaults" dialog...
+function closeConfigureDefaults() {
+	const overlay = getBetterMapElementById("configureDefaultsOverlay");
+	if (overlay) overlay.classList.remove("visible");
+}
+
+// Function to reload the dashboard so saved defaults take effect...
+function reloadConfigureDefaults() {
+	try {
+		parent.location.reload();
+	} catch (e) {
+		window.location.reload();
+	}
+
+}
+
+// Function to add, change, or remove tokens on the current dashboard. Each change is { name, value } where a null value removes the token.
+// Resolves to { status: "updated" | "unchanged" | "denied" | "error", message }...
+async function updateDashboardTokens(changes) {
+	if (!dashboardID) return { status: "error", message: "The current dashboard could not be determined." };
+
+	const resourcePath = `/dashboard/dashboards/${dashboardID}`;
+	try {
+		const dashboard = await LMClient({ resourcePath: resourcePath, httpVerb: "GET" });
+		const tokens = (Array.isArray(dashboard.widgetTokens) ? dashboard.widgetTokens : []).map(function(t) { return Object.assign({}, t); });
+		let changed = false;
+		changes.forEach(function(change) {
+			// Inherited tokens belong to a parent group and cannot be edited here, so only match the dashboard's own...
+			const index = tokens.findIndex(function(t) { return t.name === change.name && t.type !== "inherited"; });
+			if (change.value === null) {
+				if (index >= 0) {
+					tokens.splice(index, 1);
+					changed = true;
+				}
+
+			} else if (index >= 0) {
+				if (String(tokens[index].value) !== change.value) {
+					tokens[index].value = change.value;
+					changed = true;
+				}
+
+			} else {
+				tokens.push({ name: change.name, value: change.value });
+				changed = true;
+			}
+
+		});
+		if (!changed) return { status: "unchanged" };
+
+		const postBody = {};
+		["name", "description", "groupId", "groupName", "sharable", "owner", "useDynamicWidget", "widgetsConfig"].forEach(function(key) {
+			if (dashboard[key] !== undefined) postBody[key] = dashboard[key];
+		});
+		postBody.widgetTokens = tokens;
+		await LMClient({ resourcePath: resourcePath, httpVerb: "PUT", postBody: postBody });
+		return { status: "updated" };
+	} catch (error) {
+		if (error && (error.status === 401 || error.status === 403)) return { status: "denied" };
+		return { status: "error", message: (error && error.message) || "Unknown error" };
+	}
+}
+
+// Function to save the "Configure defaults" dialog to the user's preferences cookie and, where requested, to the dashboard's tokens...
+async function saveConfigureDefaults() {
+	if (_configureDefaultsSaving) return;
+
+	// Read and validate what the user chose. A blank text box means "use the default"...
+	const chosen = {};
+	for (let i = 0; i < _configureDefaultsRows.length; i++) {
+		const row = _configureDefaultsRows[i];
+		const defaultValue = __LMBMW_DEFAULT_VALUES[row.opt.token];
+		let value = String(row.control.value).trim();
+		if (row.opt.type !== "select" && value === "") value = defaultValue;
+		if (row.opt.type === "number") {
+			const parsed = Number(value);
+			if (!Number.isFinite(parsed) || parsed < 0 || parsed > 120) {
+				setConfigureDefaultsStatus([{ ok: false, text: row.opt.label + " must be a number from 0 to 120. Nothing was saved." }]);
+				return;
+			}
+
+			value = String(parsed);
+		}
+
+		chosen[row.opt.token] = value;
+	}
+
+	if (chosen.MapSourceType === "instances" && chosen.MapInstanceDatasource === "") {
+		setConfigureDefaultsStatus([{ ok: false, text: "The Instances map type requires an instance datasource name. Nothing was saved." }]);
+		return;
+	}
+
+	_configureDefaultsSaving = true;
+	const saveButton = getBetterMapElementById("configureDefaultsSaveButton");
+	saveButton.disabled = true;
+	const messages = [];
+	setConfigureDefaultsStatus([{ ok: true, text: "Saving..." }]);
+
+	try {
+		// Dashboard first, since a successful update changes what the widget uses when no preference is saved...
+		const changes = _configureDefaultsRows.filter(function(row) { return row.apply.checked; }).map(function(row) {
+			const token = row.opt.token;
+			return { name: token, value: chosen[token] === __LMBMW_DEFAULT_VALUES[token] ? null : chosen[token] };
+		});
+		if (changes.length > 0) {
+			const result = await updateDashboardTokens(changes);
+			if (result.status === "updated" || result.status === "unchanged") {
+				changes.forEach(function(change) {
+					__LMBMW_BASELINE_VALUES[change.name] = chosen[change.name];
+				});
+				messages.push({ ok: true, text: result.status === "updated" ? "Dashboard updated: " + changes.length + " token setting(s) now apply for everyone." : "Dashboard tokens already matched the selected options." });
+			} else if (result.status === "denied") {
+				messages.push({ ok: false, text: "Dashboard NOT updated: you do not have permission to edit this dashboard's tokens (or the API credentials used by this widget lack that permission)." });
+			} else {
+				messages.push({ ok: false, text: "Dashboard NOT updated: " + result.message });
+			}
+
+		}
+
+		// Then the user's own preferences. A setting equal to what the widget would use anyway is removed rather than saved...
+		const o = Object.assign({}, readMapOptionsCookieObject() || {});
+		_configureDefaultsRows.forEach(function(row) {
+			const token = row.opt.token;
+			if (chosen[token] === __LMBMW_BASELINE_VALUES[token]) {
+				clearConfigOptionCookieValue(row.opt, o);
+			} else {
+				setConfigOptionCookieValue(row.opt, o, chosen[token]);
+			}
+
+		});
+		const hasSettings = Object.keys(o).some(function(key) { return key !== "v"; });
+		let cookieOk;
+		if (hasSettings) {
+			o.v = 1;
+			writeMapOptionsCookieObject(o);
+			cookieOk = JSON.stringify(readCookieObjectByName(getMapOptionsCookieName())) === JSON.stringify(o);
+		} else {
+			clearMapOptionsCookie();
+			cookieOk = readMapOptionsCookieObject() === null;
+		}
+
+		messages.push(cookieOk ? { ok: true, text: "Saved to your user preferences for this widget." } : { ok: false, text: "Your preferences could not be saved (the browser may be blocking cookies)." });
+		if (messages.some(function(message) { return message.ok; })) {
+			getBetterMapElementById("configureDefaultsReloadButton").style.display = "inline-block";
+			messages.push({ ok: true, text: "Reload the dashboard to apply the changes." });
+		}
+
+	} catch (error) {
+		messages.push({ ok: false, text: "Unexpected error while saving: " + ((error && error.message) || error) });
+	}
+
+	setConfigureDefaultsStatus(messages);
+	saveButton.disabled = false;
+	_configureDefaultsSaving = false;
+}
 
 // Function to show the release notes overlay...
 function showReleaseNotes() {
@@ -7803,14 +8268,18 @@ function cleanupBetterMapInstance() {
 
 var betterMapApi = {
 	clearCache,
+	closeConfigureDefaults,
 	closeReleaseNotes,
 	enableWeather,
 	fitClusterBounds,
 	groupkeyHandler,
 	refreshGroupData,
+	reloadConfigureDefaults,
 	resetGroupFilter,
 	resetZoom,
+	saveConfigureDefaults,
 	selectMapType,
+	showConfigureDefaults,
 	showReleaseNotes,
 	toggleMiscOptions
 };

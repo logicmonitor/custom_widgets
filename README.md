@@ -118,6 +118,14 @@ Behavior of the widget can be customized using the following optional dashboard 
 
 The image above provides an overview for most of the widget controls. Selections you choose in the toolbar are persisted between sessions (using a browser cookie). If you ever want to reset a widget back to its defaults, click the gear icon in the widget's toolbar to see the additional configuration options, then click the recycle icon.
 
+### Configure defaults
+
+Instead of editing dashboard tokens by hand, click the gear icon in the toolbar and then **Configure defaults**. The dialog lists every token above except the credentials (API bearer token, API ID/key, Xweather and OpenWeather keys), with the current value selected and the built-in default marked "(default)".
+
+- **Save** stores your choices as a personal preference (browser cookie) for that widget.
+- **Apply for everyone** (per option) also adds or updates the matching token on the current dashboard. This uses the same authentication as the rest of the widget, so it requires permission to edit the dashboard; if you don't have it, the dialog says so and your personal preferences are still saved. Read-only API credentials cannot update tokens.
+- Click **Reload to apply** after saving to make the changes take effect.
+
 ## Weather Options
 
 The widget has the ability to overlay real-time weather from various sources on the map. Weather can have significant impact on your operations - not just to infrastructure but to employees, customers, partners, and more!
