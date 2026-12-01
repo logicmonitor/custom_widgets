@@ -8,13 +8,14 @@
 // * Easy toggling of weather layers...
 // * Quick & easy filtering of what's displayed on the map...
 // ------------------------------------------------------------...
-var version = "3.88 CDN";
+var version = "3.90 CDN";
 var releaseNotes = `
 	<h2>Release Notes</h2>
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
-	<h3>Version 3.88</h3>
+	<h3>Version 3.90</h3>
 	<ul>
-		<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission. Choosing a default value removes that setting.</li>
+		<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission.</li>
+		<li>Fixes for CSP detection.</li>
 	</ul>
 	<h3>Version 3.87</h3>
 	<ul>
