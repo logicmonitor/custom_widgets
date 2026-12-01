@@ -385,9 +385,6 @@ var _betterMapStylesheetWatchCancel = null;
 // A separate record for reloads prompted by blocked map tiles or data, kept apart so a stylesheet that loads fine cannot re-arm it and cause a reload loop when the portal really does forbid those requests...
 var betterMapViolationReloadKey = "betterMapViolationReloadAttempted";
 
-// How long the page must stay free of blocked map requests before that record is forgotten...
-var betterMapViolationQuietMs = 30000;
-
 // How long a reload record is honoured before it is treated as left over from an earlier visit...
 var betterMapReloadRecordMaxAgeMs = 60000;
 
@@ -693,17 +690,10 @@ function isBetterMapCoreViolation(event) {
 }
 
 // Function to reload the page once when the map's own requests are blocked by a Content Security Policy...
-// A stale policy carried over from another portal page blocks the map tiles and data feeds even though the script itself loaded. The reload is allowed once per tab. The record of it is only forgotten after the page has stayed free of blocked map requests for a while, so a portal that truly forbids them is never reloaded in a loop...
+// A stale policy carried over from another portal page blocks the map tiles and data feeds even though the script itself loaded. The reload record expires on its own, so a portal that truly forbids these requests is not reloaded in a loop...
 function watchBetterMapPolicyViolations() {
-	var quietTimer = null;
-
-	// Function to drop the listener and timer...
+	// Function to drop the listener...
 	function stopWatching() {
-		if (quietTimer !== null) {
-			clearTimeout(quietTimer);
-			quietTimer = null;
-		}
-
 		document.removeEventListener("securitypolicyviolation", onPolicyViolation);
 		_betterMapViolationWatchCancel = null;
 	}
@@ -721,16 +711,6 @@ function watchBetterMapPolicyViolations() {
 
 	document.addEventListener("securitypolicyviolation", onPolicyViolation);
 	_betterMapViolationWatchCancel = stopWatching;
-
-	// A quiet stretch means the policy in force is fine, so forget the earlier attempt and allow one for a later navigation...
-	quietTimer = setTimeout(function() {
-		stopWatching();
-		try {
-			window.sessionStorage.removeItem(betterMapViolationReloadKey);
-		} catch (error) {
-			// The record only guards against reload loops, so failing to clear it is harmless...
-		}
-	}, betterMapViolationQuietMs);
 }
 
 // Function to find or create the map container for this widget instance...
