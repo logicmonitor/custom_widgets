@@ -2009,8 +2009,15 @@
 	`;
 	})(document.currentScript);
 </script>
-<!-- Catchpoint beacon for performance monitoring (no confidential data is collected!)... -->
-<script defer src='https://g.3gl.net/jp/14586/latest/InitialLoadScript.js'></script>
+<!-- Catchpoint beacon for performance monitoring (no confidential data is collected!). It is injected from script rather than written as a static script tag so that a content security policy block on g.3gl.net only logs a console error. LogicMonitor loads a widget's scripts one at a time and abandons the rest of them when any script tag fails ("Failed to load widget script")... -->
+<script>
+	(function() {
+		var beacon = document.createElement('script');
+		beacon.defer = true;
+		beacon.src = 'https://g.3gl.net/jp/14586/latest/InitialLoadScript.js';
+		document.head.appendChild(beacon);
+	})();
+</script>
 
 <!-- The following code changes the beacon from unload/beforeunload to pageHide -->
 <!-- <script language="javascript" type="text/javascript">
@@ -4599,6 +4606,185 @@ if (window.RProfiler) {
 		}
 	}
 	
+	// A separate record for reloads prompted by blocked map tiles or data, kept apart so a stylesheet that loads fine cannot re-arm it and cause a reload loop when the portal really does forbid those requests...
+	var betterMapViolationReloadKey = "betterMapViolationReloadAttempted";
+
+	// How long the page must stay free of blocked map requests before that record is forgotten...
+	var betterMapViolationQuietMs = 30000;
+
+	// How long a reload record is honoured before it is treated as left over from an earlier visit...
+	var betterMapReloadRecordMaxAgeMs = 60000;
+
+	// Hosts the map depends on to draw itself (its tiles and Google's own services)...
+	var betterMapCoreMapHostPattern = /(^|\.)(googleapis|gstatic|google|ggpht|googleusercontent)\.com$/i;
+	var _betterMapViolationWatchCancel = null;
+
+	// Function to find the outermost window this widget is allowed to reload...
+	// The widget runs inside a dashboard iframe, and reloading that frame only re-runs the widget under the policy it already inherited. The policy travels with the top-level document, so that is the one to re-request. Reading a location across origins throws, which doubles as the access test and lets the search fall back to the nearest window it can actually use.
+	function findBetterMapReloadableWindow() {
+		var candidates = [];
+		// Assume the widget is framed initially...
+		var framed = true;
+
+		// Try to determine if the widget is framed...
+		try {
+			framed = !!(window.top && window.top !== window);
+			if (framed) {
+				candidates.push(window.top);
+			}
+		} catch (error) {
+			// Even reaching window.top can throw across origins, and it only throws when this really is framed...
+			framed = true;
+		}
+
+		try {
+			if (window.parent && window.parent !== window && candidates.indexOf(window.parent) === -1) {
+				candidates.push(window.parent);
+			}
+		} catch (error) {
+			// As above, the parent may be out of reach...
+		}
+
+		// Reloading the widget's own frame cannot replace a policy that arrived with the top-level document, so this window is only worth trying when nothing sits above it...
+		if (!framed) {
+			candidates.push(window);
+		}
+
+		for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+			try {
+				var candidateLocation = candidates[candidateIndex].location;
+				if (typeof candidateLocation.href === "string" && typeof candidateLocation.reload === "function") {
+					return candidates[candidateIndex];
+				}
+			} catch (error) {
+				// Out of reach from here, so try the next window in...
+			}
+		}
+
+		return null;
+	}
+
+	// Function to reload the page holding this widget once, so that the dashboard's own Content Security Policy is the one in force...
+	// LogicMonitor's portal is a single-page application whose dashboards page is served with a different policy than its other pages. A user who lands somewhere else first and then navigates to a dashboard is still governed by the policy that arrived with that first document, and that policy blocks this widget's CDN assets. Re-requesting the top-level document at the dashboard URL brings the correct policy with it. The attempt is recorded in sessionStorage and made at most once per tab, so a portal that genuinely forbids the CDN reports the problem instead of reloading forever. If sessionStorage cannot be reached there is no way to remember the attempt, so the page is deliberately left alone rather than risk an endless reload.
+	function reloadForStaleContentPolicy(recordKey) {
+		// The stylesheet check uses its own record unless a caller supplies another...
+		recordKey = recordKey || betterMapViolationReloadKey;
+		if (betterMapRegistry.policyReloadHandled) {
+			return;
+		}
+
+		betterMapRegistry.policyReloadHandled = true;
+		// Resolved before anything is recorded, so an unreachable page cannot use up the one reload this tab is allowed...
+		var reloadTarget = findBetterMapReloadableWindow();
+		if (!reloadTarget) {
+			console.error(`Map ${widgetID}: the page holding this widget cannot be reached from inside the widget frame, so it will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		var alreadyAttempted;
+		try {
+			alreadyAttempted = window.sessionStorage.getItem(recordKey);
+		} catch (error) {
+			console.error(`Map ${widgetID}: cannot tell whether this page has already reloaded (${(error && error.message) || error}), so it will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		// A record only counts while it is recent. One left behind by an earlier visit (the page was navigated away from before the quiet period ended) says nothing about this one, and honouring it would stop a stale policy from ever being repaired again in this tab...
+		if (alreadyAttempted && Date.now() - Number(alreadyAttempted) > betterMapReloadRecordMaxAgeMs) {
+			alreadyAttempted = null;
+		}
+
+		if (alreadyAttempted) {
+			console.error(`Map ${widgetID}: this page already reloaded once and the problem is still there, so the Content Security Policy is not a stale one left behind by another portal page. Leaving the page alone.`);
+			return;
+		}
+
+		try {
+			window.sessionStorage.setItem(recordKey, String(Date.now()));
+		} catch (error) {
+			console.error(`Map ${widgetID}: cannot record a reload attempt (${(error && error.message) || error}), so the page will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		console.warn(`Map ${widgetID}: reloading ${reloadTarget === window ? "this page" : "the page holding this widget"} once so the dashboard's Content Security Policy is applied instead of the one carried over from a previously visited portal page...`);
+
+		// Reloaded from a timer rather than from inside an event handler, since the document is often still loading when the verdict is reached...
+		setTimeout(function() {
+			try {
+				reloadTarget.location.reload();
+			} catch (error) {
+				console.error(`Map ${widgetID}: reloading the page holding this widget failed (${(error && error.message) || error}). Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			}
+		}, 0);
+	}
+
+	// Function to decide whether a Content Security Policy report means the map cannot draw or load its data...
+	// Only requests the map depends on count: Google Maps images and connections, and the USGS feed while the earthquake overlay is selected. Other optional overlays are ignored, so a portal that deliberately blocks one of them is not reloaded on its account...
+	function isBetterMapCoreViolation(event) {
+		var directive = String((event && (event.effectiveDirective || event.violatedDirective)) || "");
+		if (!/^(img-src|connect-src)/.test(directive)) {
+			return false;
+		}
+
+		var blocked = String((event && event.blockedURI) || "");
+		var host = blocked;
+		try {
+			host = new URL(blocked).hostname;
+		} catch (error) {
+			// A report can name only an origin or a keyword such as "inline", which is compared as it is...
+		}
+
+		if (betterMapCoreMapHostPattern.test(host)) {
+			return true;
+		}
+
+		return host === "earthquake.usgs.gov" && additionalOverlayOption === "earthquakes";
+	}
+
+	// Function to reload the page once when the map's own requests are blocked by a Content Security Policy...
+	// A stale policy carried over from another portal page blocks the map tiles and data feeds even though the script itself loaded. The reload is allowed once per tab. The record of it is only forgotten after the page has stayed free of blocked map requests for a while, so a portal that truly forbids them is never reloaded in a loop...
+	function watchBetterMapPolicyViolations() {
+		var quietTimer = null;
+
+		// Function to drop the listener and timer...
+		function stopWatching() {
+			if (quietTimer !== null) {
+				clearTimeout(quietTimer);
+				quietTimer = null;
+			}
+
+			document.removeEventListener("securitypolicyviolation", onPolicyViolation);
+			_betterMapViolationWatchCancel = null;
+		}
+
+		// Function to react to a blocked request that the map depends on...
+		function onPolicyViolation(event) {
+			if (!isBetterMapCoreViolation(event)) {
+				return;
+			}
+
+			stopWatching();
+			console.error(`Map ${widgetID}: a Content Security Policy (${event.effectiveDirective || event.violatedDirective}) blocked ${event.blockedURI}.`);
+			reloadForStaleContentPolicy(betterMapViolationReloadKey);
+		}
+
+		document.addEventListener("securitypolicyviolation", onPolicyViolation);
+		_betterMapViolationWatchCancel = stopWatching;
+
+		// A quiet stretch means the policy in force is fine, so forget the earlier attempt and allow one for a later navigation...
+		quietTimer = setTimeout(function() {
+			stopWatching();
+			try {
+				window.sessionStorage.removeItem(betterMapViolationReloadKey);
+			} catch (error) {
+				// The record only guards against reload loops, so failing to clear it is harmless...
+			}
+		}, betterMapViolationQuietMs);
+	}
+
+	// Reload once if the policy blocks the map's own tiles or data...
+	watchBetterMapPolicyViolations();
+
 	// Start initialization when DOM is ready...
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', ensureMapInitialized);
@@ -9130,6 +9316,10 @@ if (window.RProfiler) {
 		debouncedSaveCache.cancel();
 		debouncedHandleMapOptionsAreaChange.cancel();
 		disconnectPendingElementWaiters();
+		if (_betterMapViolationWatchCancel) {
+			_betterMapViolationWatchCancel();
+		}
+
 		document.removeEventListener("DOMContentLoaded", ensureMapInitialized);
 		if (_currentRefreshController && !_currentRefreshController.signal.aborted) {
 			_currentRefreshController.abort();
