@@ -167,6 +167,7 @@
 				<li>Fixed a leak where the optional overlays' map listeners were re-added every five minutes without the old ones being removed. On a dashboard left open for hours this made moving the mouse across the map progressively slower.</li>
 				<li>NEXRAD radar tiles are now requested over HTTPS, so they no longer get blocked as insecure content.</li>
 				<li>Geocoding is now paced just under Google's published ceiling of 3,000 lookups per minute rather than firing every address at once, and retries when Google asks us to slow down. A large map building from an empty cache now resolves as fast as that ceiling allows without losing pins to rate limiting.</li>
+				<li>Items that share an address are now geocoded once and share the result, instead of each one costing its own lookup.</li>
 				<li>Address coordinates cached by one map are now shared with the other maps on the dashboard instead of each overwriting the others, so repeat lookups are avoided.</li>
 				<li>A refresh can no longer get stuck repeating the same request if the LogicMonitor API reports more records than it returns.</li>
 				<li>Fixed refreshes that could leave the loading spinner up and the toolbar greyed out for good. The map now finishes a refresh even when some locations cannot be resolved, and an item that fails to plot is reported in the browser console instead of disappearing silently.</li>
@@ -1955,20 +1956,20 @@
 								</span>
 							</span>
 						</span>
-						<span id="markerStyleOptions">
-							<span data-title="Shape of map markers for monitored items">
-								<select id="markerStyleSelect">
-									<option value="pins">Pins</option>
-									<option value="circles">Circles</option>
-								</select>
-							</span>
+					</span>
+					<span id="markerStyleOptions">
+						<span data-title="Shape of map markers for monitored items">
+							<select id="markerStyleSelect">
+								<option value="pins">Pins</option>
+								<option value="circles">Circles</option>
+							</select>
 						</span>
-						<span data-title="Configure this widget's default settings">
-							<button id="configureDefaultsButton" type="button" data-bmw-action="showConfigureDefaults">
-								<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="18" width="18" class="toolbar-icon-vcenter"><path fill="#555" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
-								<span>Configure defaults</span>
-							</button>
-						</span>
+					</span>
+					<span data-title="Configure this widget's default settings">
+						<button id="configureDefaultsButton" type="button" data-bmw-action="showConfigureDefaults">
+							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="18" width="18" class="toolbar-icon-vcenter"><path fill="#555" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+							<span>Configure defaults</span>
+						</button>
 					</span>
 					<button id="releaseNotesButton" type="button" data-title="View release notes" data-bmw-action="showReleaseNotes">
 						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" height="22" width="22"><!--!Font Awesome Free v7.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C178.6 64 64 178.6 64 320C64 461.4 178.6 576 320 576zM288 224C288 206.3 302.3 192 320 192C337.7 192 352 206.3 352 224C352 241.7 337.7 256 320 256C302.3 256 288 241.7 288 224zM280 288L328 288C341.3 288 352 298.7 352 312L352 400L360 400C373.3 400 384 410.7 384 424C384 437.3 373.3 448 360 448L280 448C266.7 448 256 437.3 256 424C256 410.7 266.7 400 280 400L304 400L304 336L280 336C266.7 336 256 325.3 256 312C256 298.7 266.7 288 280 288z"/></svg>
@@ -4337,11 +4338,49 @@ if (window.RProfiler) {
 	const _geocodeStartTimes = [];
 	let _geocodePumpTimer = null;
 	const _geocodeRetryTimers = new Set();
+	// Lookups shared by address text, each holding its result or the callers still waiting for it...
+	const _geocodeByAddress = new Map();
 
 	// Function to queue a geocode request, keeping only a few in flight at a time...
 	function enqueueGeocode(geocoder, request, callback) {
 		_geocodeQueue.push({ geocoder: geocoder, request: request, callback: callback, attempts: 0 });
 		pumpGeocodeQueue();
+	}
+
+	// Function to geocode an address once however many items share it...
+	// Items at the same address (several instances or resources at one site) each ask for it separately, so lookups are shared by address text. A lookup already in flight collects the extra callers, and a finished successful one answers later callers straight away. Failed lookups are forgotten so a later pass can try them again...
+	function enqueueGeocodeOnce(geocoder, address, callback) {
+		const key = String(address).trim().toLowerCase();
+		const known = _geocodeByAddress.get(key);
+		if (known && known.done) {
+			callback(known.results, known.status);
+			return;
+		}
+
+		if (known) {
+			known.waiters.push(callback);
+			return;
+		}
+
+		const entry = { done: false, results: null, status: null, waiters: [callback] };
+		_geocodeByAddress.set(key, entry);
+		enqueueGeocode(geocoder, { 'address': address }, function(results, status) {
+			entry.done = true;
+			entry.results = results;
+			entry.status = status;
+			if (status !== "OK" && _geocodeByAddress.get(key) === entry) {
+				_geocodeByAddress.delete(key);
+			}
+
+			// Every caller gets its answer even if one of them throws...
+			entry.waiters.splice(0).forEach(function(waiter) {
+				try {
+					waiter(results, status);
+				} catch (error) {
+					console.error(`Map ${widgetID}: geocode callback failed: ${(error && error.message) || error}`);
+				}
+			});
+		});
 	}
 
 	// Function to start queued geocode requests within the rate and concurrency limits...
@@ -4407,6 +4446,7 @@ if (window.RProfiler) {
 
 		_geocodeStartTimes.length = 0;
 		_geocodeQueue.length = 0;
+		_geocodeByAddress.clear();
 	}
 
 	// For holding our LM group data...
@@ -6339,7 +6379,7 @@ if (window.RProfiler) {
 								// Attempt to geocode the address...
 								geocodesToDo++;
 								updateGeocodingStatus();
-								enqueueGeocode(geocoder, {'address': address}, function(results, status) {
+								enqueueGeocodeOnce(geocoder, address, function(results, status) {
 									geocodeComplete();
 									if (status == 'OK') {
 										// Grab the longitude/latitude from the results...
