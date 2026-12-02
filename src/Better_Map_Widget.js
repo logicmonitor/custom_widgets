@@ -929,7 +929,7 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 			<svg id="gearIconChevron" style="display: none; margin-left: -3px;" width="10" height="15" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 512"><path d="M246.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-128-128c-9.2-9.2-22.9-11.9-34.9-6.9s-19.8 16.6-19.8 29.6l0 256c0 12.9 7.8 24.6 19.8 29.6s25.7 2.2 34.9-6.9l128-128z" fill="#999"/></svg>
 
 			<div id="optionsToggleArea">
-				<span id="autoZoomOptions" data-title="Automatically reset the map's zoom to encompass all items after timed or forced data refreshes. You can also manually do so at any time using the 'Reset map zoom' button on the left of the map.">
+				<span id="autoZoomOptions" data-title="Automatically reset the map's zoom to encompass all items after timed or forced data refreshes. Primarily used for things like overhead displays. You can also manually do so at any time using the 'Reset map zoom' button on the left of the map.">
 					<!-- No handler needed: refreshGroupData reads this checkbox directly, and the mapOptionsArea change listener persists it. It previously called enableWeather, which refetched and rebuilt every weather overlay... -->
 					<input type="checkbox" id="autoZoom" name="autoZoom" value="autoZoom" checked="true" />
 					<label for="autoZoom">Auto-zoom</label>
