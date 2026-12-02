@@ -67,10 +67,17 @@
 		registry.pendingDefaults = registry.pendingDefaults || [];
 		var defaults = {};
 
-		defaults.version = "3.87";
+		defaults.version = "3.90";
 		defaults.releaseNotes = `
 			<h2>Release Notes</h2>
 			<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
+			<h3>Version 3.90</h3>
+			<ul>
+				<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission.</li>
+				<li>Fixes for CSP detection.</li>
+				<li>Optimized refresh of geocoding data.</li>
+				<li>Emphasized tsunami warnings when viewing earthquake details.</li>
+			</ul>
 			<h3>Version 3.87</h3>
 			<ul>
 				<li>Optimized refresh of instance data.</li>
@@ -162,6 +169,7 @@
 				<li>Fixed a leak where the optional overlays' map listeners were re-added every five minutes without the old ones being removed. On a dashboard left open for hours this made moving the mouse across the map progressively slower.</li>
 				<li>NEXRAD radar tiles are now requested over HTTPS, so they no longer get blocked as insecure content.</li>
 				<li>Geocoding is now paced just under Google's published ceiling of 3,000 lookups per minute rather than firing every address at once, and retries when Google asks us to slow down. A large map building from an empty cache now resolves as fast as that ceiling allows without losing pins to rate limiting.</li>
+				<li>Items that share an address are now geocoded once and share the result, instead of each one costing its own lookup.</li>
 				<li>Address coordinates cached by one map are now shared with the other maps on the dashboard instead of each overwriting the others, so repeat lookups are avoided.</li>
 				<li>A refresh can no longer get stuck repeating the same request if the LogicMonitor API reports more records than it returns.</li>
 				<li>Fixed refreshes that could leave the loading spinner up and the toolbar greyed out for good. The map now finishes a refresh even when some locations cannot be resolved, and an item that fails to plot is reported in the browser console instead of disappearing silently.</li>
@@ -740,6 +748,9 @@
 		gap: 6px;
 		margin: 3px 0 3px 5px;
 		align-items: center;
+		background-color: #eee;
+		padding: 3px;
+		border-radius: 5px;
 	}
 	#optionsToggleArea select {
 		height: 28px;
@@ -823,6 +834,185 @@
 	}
 	#releaseNotesButton:hover {
 		background-color: #f0f0f0;
+	}
+	#configureDefaultsButton {
+		height: 30px;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		margin-left: 6px;
+		background-color: white;
+		border: 1px solid #ccc;
+		border-radius: 3px;
+		cursor: pointer;
+		padding: 0 6px;
+		font-size: 12px;
+		white-space: nowrap;
+	}
+	#configureDefaultsButton:hover {
+		background-color: #f0f0f0;
+	}
+	#configureDefaultsOverlay {
+		display: none;
+		position: fixed;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		background: rgba(0, 0, 0, 0.4);
+		z-index: 10000;
+		justify-content: center;
+		align-items: center;
+	}
+	#configureDefaultsOverlay.visible {
+		display: flex;
+	}
+	#configureDefaultsPopup {
+		background: white;
+		border-radius: 8px;
+		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+		padding: 20px 24px;
+		width: 420px;
+		max-width: 96%;
+		max-height: 90%;
+		display: flex;
+		flex-direction: column;
+		box-sizing: border-box;
+		overflow: hidden;
+		position: relative;
+		font-size: 0.9em;
+		color: rgb(20, 29, 48);
+	}
+	#configureDefaultsPopup h2 {
+		margin: 0 0 8px 0;
+		font-size: 18px;
+	}
+	#configureDefaultsIntro {
+		margin: 0 0 10px 0;
+		color: #555;
+		flex: 0 0 auto;
+	}
+	#configureDefaultsCloseBtn {
+		position: absolute;
+		top: 8px;
+		right: 12px;
+		width: fit-content;
+		background: none;
+		border: none;
+		font-size: 20px;
+		cursor: pointer;
+		color: #888;
+		line-height: 1;
+		padding: 0;
+	}
+	#configureDefaultsCloseBtn:hover {
+		color: #333;
+	}
+	#configureDefaultsTable {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		border-top: 1px solid #ddd;
+		border-bottom: 1px solid #ddd;
+	}
+	#configureDefaultsHeader {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 90px;
+		gap: 0 12px;
+		align-items: end;
+		padding: 6px 5px;
+		background: #f5f5f5;
+		border-bottom: 1px solid #ccc;
+		font-weight: bold;
+		font-size: 12px;
+	}
+	#configureDefaultsHeader span:last-child {
+		text-align: center;
+	}
+	#configureDefaultsRows .cdRow {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 90px;
+		gap: 4px 12px;
+		align-items: center;
+		padding: 8px 0;
+		border-bottom: 1px solid #eee;
+	}
+	#configureDefaultsRows .cdRow:last-child {
+		border-bottom: none;
+	}
+	#configureDefaultsRows .cdLabel {
+		grid-column: 1 / -1;
+		font-weight: bold;
+		font-size: 0.95em;
+	}
+	#configureDefaultsRows .cdControl {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
+	#configureDefaultsRows select, #configureDefaultsRows input[type="text"], #configureDefaultsRows input[type="number"] {
+		height: 28px;
+		width: 100%;
+		box-sizing: border-box;
+		border: 1px solid #ddd;
+		border-radius: 5px;
+		padding: 0 6px;
+		font-size: 12px;
+		background-color: #fff;
+	}
+	#configureDefaultsRows .cdDefaultHint {
+		color: #777;
+		font-size: 11px;
+		white-space: nowrap;
+	}
+	#configureDefaultsRows .cdApply {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+	}
+	#configureDefaultsStatus {
+		flex: 0 0 auto;
+		margin-top: 10px;
+		max-height: 20vh;
+		overflow-y: auto;
+	}
+	#configureDefaultsStatus .cdStatusOk {
+		color: #2e7d32;
+	}
+	#configureDefaultsStatus .cdStatusError {
+		color: #c62828;
+		font-weight: bold;
+	}
+	#configureDefaultsButtons {
+		flex: 0 0 auto;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 12px;
+	}
+	#configureDefaultsButtons button {
+		height: 30px;
+		padding: 0 14px;
+		background-color: white;
+		border: 1px solid #ccc;
+		border-radius: 3px;
+		cursor: pointer;
+	}
+	#configureDefaultsButtons button:hover:not(:disabled) {
+		background-color: #f0f0f0;
+	}
+	#configureDefaultsSaveButton {
+		background-color: #1976d2 !important;
+		color: white;
+		border-color: #1976d2 !important;
+	}
+	#configureDefaultsSaveButton:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 	#releaseNotesOverlay {
 		display: none;
@@ -1734,7 +1924,7 @@
 				<svg id="gearIconChevron" style="display: none; margin-left: -3px;" width="10" height="15" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 512"><path d="M246.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-128-128c-9.2-9.2-22.9-11.9-34.9-6.9s-19.8 16.6-19.8 29.6l0 256c0 12.9 7.8 24.6 19.8 29.6s25.7 2.2 34.9-6.9l128-128z" fill="#999"/></svg>
 
 				<div id="optionsToggleArea">
-					<span id="autoZoomOptions" data-title="Automatically reset the map's zoom to encompass all items after timed or forced data refreshes. You can also manually do so at any time using the 'Reset map zoom' button on the left of the map.">
+					<span id="autoZoomOptions" data-title="Automatically reset the map's zoom to encompass all items after timed or forced data refreshes. Primarily used for things like overhead displays. You can also manually do so at any time using the 'Reset map zoom' button on the left of the map.">
 						<!-- No handler needed: refreshGroupData reads this checkbox directly, and the
 						     mapOptionsArea change listener persists it. It previously called
 						     enableWeather, which refetched and rebuilt every weather overlay. -->
@@ -1780,6 +1970,12 @@
 							</select>
 						</span>
 					</span>
+					<span data-title="Configure this widget's default settings">
+						<button id="configureDefaultsButton" type="button" data-bmw-action="showConfigureDefaults">
+							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="18" width="18" class="toolbar-icon-vcenter"><path fill="#555" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+							<span>Configure defaults</span>
+						</button>
+					</span>
 					<button id="releaseNotesButton" type="button" data-title="View release notes" data-bmw-action="showReleaseNotes">
 						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" height="22" width="22"><!--!Font Awesome Free v7.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C178.6 64 64 178.6 64 320C64 461.4 178.6 576 320 576zM288 224C288 206.3 302.3 192 320 192C337.7 192 352 206.3 352 224C352 241.7 337.7 256 320 256C302.3 256 288 241.7 288 224zM280 288L328 288C341.3 288 352 298.7 352 312L352 400L360 400C373.3 400 384 410.7 384 424C384 437.3 373.3 448 360 448L280 448C266.7 448 256 437.3 256 424C256 410.7 266.7 400 280 400L304 400L304 336L280 336C266.7 336 256 325.3 256 312C256 298.7 266.7 288 280 288z"/></svg>
 					</button>
@@ -1804,11 +2000,33 @@
 				<button id="releaseNotesCloseBtn" data-bmw-action="closeReleaseNotes">&times;</button>
 				<div id="releaseNotesContent">${releaseNotes}</div>
 			</div>
-		</div>`;
+		</div>
+
+		<div id="configureDefaultsOverlay" data-bmw-action="closeConfigureDefaults" data-bmw-self-only="true">
+			<div id="configureDefaultsPopup">
+				<button id="configureDefaultsCloseBtn" type="button" data-bmw-action="closeConfigureDefaults">&times;</button>
+				<h2>Configure defaults</h2>
+				<p id="configureDefaultsIntro">Changes are saved as your own preference for this widget. Check &quot;Apply for everyone&quot; to also update the dashboard's tokens (requires permission to edit the dashboard). Refer to the <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">widget documentation</a> for more information on these options.</p>
+				<div id="configureDefaultsTable"><div id="configureDefaultsHeader"><span>Widget Options</span><span>Apply for Everyone</span></div><div id="configureDefaultsRows"></div></div>
+				<div id="configureDefaultsStatus"></div>
+				<div id="configureDefaultsButtons">
+					<button id="configureDefaultsSaveButton" type="button" data-bmw-action="saveConfigureDefaults">Save</button>
+					<button id="configureDefaultsCancelButton" type="button" data-bmw-action="closeConfigureDefaults">Close</button>
+					<button id="configureDefaultsReloadButton" type="button" data-bmw-action="reloadConfigureDefaults" style="display: none;">Reload to apply</button>
+				</div>
+			</div>
+	`;
 	})(document.currentScript);
 </script>
-<!-- Catchpoint beacon for performance monitoring (no confidential data is collected!)... -->
-<script defer src='https://g.3gl.net/jp/14586/latest/InitialLoadScript.js'></script>
+<!-- Catchpoint beacon for performance monitoring (no confidential data is collected!). It is injected from script rather than written as a static script tag so that a content security policy block on g.3gl.net only logs a console error. LogicMonitor loads a widget's scripts one at a time and abandons the rest of them when any script tag fails ("Failed to load widget script")... -->
+<script>
+	(function() {
+		var beacon = document.createElement('script');
+		beacon.defer = true;
+		beacon.src = 'https://g.3gl.net/jp/14586/latest/InitialLoadScript.js';
+		document.head.appendChild(beacon);
+	})();
+</script>
 
 <!-- The following code changes the beacon from unload/beforeunload to pageHide -->
 <!-- <script language="javascript" type="text/javascript">
@@ -2046,6 +2264,93 @@ if (window.RProfiler) {
 	const __LMBMW_ALLOWED_OVERLAY_VALUES = ["none", "wildfires", "us-poweroutages", "earthquakes", "us-flooding", "hurricanes"];
 	const __LMBMW_ALLOWED_WEATHER_TYPES = ["radar", "nexrad-n0q-900913", "xweather", "openweather"];
 	const __LMBMW_ALLOWED_SOURCE_TYPES = ["groups", "resources", "services", "instances"];
+	var __LMBMW_STYLE_CHOICES = [["silverblue", "Silver Blue"], ["silver", "Silver"], ["standard", "Standard"], ["dark", "Dark"], ["aubergine", "Aubergine"], ["grey", "Grey"], ["satellite", "Satellite"], ["satellite-light", "Satellite (light)"]];
+	var __LMBMW_ALLOWED_STYLE_VALUES = __LMBMW_STYLE_CHOICES.map(function(choice) { return choice[0]; });
+	var __LMBMW_BOOLEAN_CHOICES = [["false", "No"], ["true", "Yes"]];
+	// Maps the weatherType dropdown values onto the words the MapShowWeather token accepts...
+	var __LMBMW_WEATHER_TYPE_TO_CHOICE = { "radar": "global", "nexrad-n0q-900913": "nexrad", "xweather": "xweather", "openweather": "openweather" };
+	var __LMBMW_WEATHER_CHOICE_TO_TYPE = { "global": "radar", "nexrad": "nexrad-n0q-900913", "xweather": "xweather", "openweather": "openweather" };
+
+	// Function to convert a loosely typed setting (boolean, "true", "yes", "on", "1") to a boolean...
+	function toBooleanSetting(value) {
+		if (typeof value === "boolean") return value;
+		const lower = String(value).trim().toLowerCase();
+		return lower === "true" || lower === "yes" || lower === "1" || lower === "on";
+	}
+
+	// Every setting the "Configure defaults" dialog can change. Each entry ties a dashboard token to the saved-preference (cookie) key that overrides it...
+	// type: control shown in the dialog. kind: how the cookie stores the value. invert: the cookie holds the opposite of the token (e.g. showCleared vs MapIgnoreCleared). readVar: reads the current value of the matching variable as a string...
+	var __LMBMW_CONFIG_OPTIONS = [
+		{ token: "MapSourceType", label: "Map type", type: "select", choices: [["groups", "Groups"], ["resources", "Resources"], ["services", "Services"], ["instances", "Instances"]], cookieKey: "mapSourceType", kind: "string", readVar: function() { return String(mapSourceType).toLowerCase(); } },
+		{ token: "MapInstanceDatasource", label: "Instance datasource name", type: "text", cookieKey: "mapInstanceDatasource", kind: "string", readVar: function() { return String(mapInstanceDatasource || "").trim(); } },
+		{ token: "MapLocationProperty", label: "Location property", type: "text", cookieKey: "mapLocationProperty", kind: "string", readVar: function() { return String(mapLocationProperty); } },
+		{ token: "MapGroupPathFilter", label: "Group path filter", type: "text", cookieKey: "groupPathFilter", kind: "string", readVar: function() { return String(groupPathFilter); } },
+		{
+			token: "MapShowWeather",
+			label: "Show weather source",
+			type: "select",
+			choices: [["no", "No weather"], ["global", "Global Radar"], ["nexrad", "US NEXRAD Radar"], ["xweather", "Xweather Global Radar"], ["openweather", "OpenWeather Radar"]],
+			readVar: function() {
+				const v = String(showWeatherDefault).toLowerCase();
+				return __LMBMW_WEATHER_CHOICE_TO_TYPE[v] ? v : "no";
+			},
+			// Choices that need an API key which has not been provided...
+			unavailable: function(choice) {
+				return (choice === "xweather" && (!xweatherAPIID || !xweatherAPIKey)) || (choice === "openweather" && !openWeatherAPIKey);
+			},
+			cookieGet: function(o) {
+				if (typeof o.weather !== "boolean") return undefined;
+				if (!o.weather) return "no";
+				const baseline = typeof __LMBMW_BASELINE_VALUES !== "undefined" ? __LMBMW_BASELINE_VALUES.MapShowWeather : "no";
+				return __LMBMW_WEATHER_TYPE_TO_CHOICE[o.weatherType] || (baseline !== "no" ? baseline : "global");
+			},
+			cookieSet: function(o, value) {
+				if (value === "no") {
+					o.weather = false;
+				} else {
+					o.weather = true;
+					o.weatherType = __LMBMW_WEATHER_CHOICE_TO_TYPE[value];
+				}
+
+			},
+			cookieClear: function(o) {
+				delete o.weather;
+				delete o.weatherType;
+			}
+		},
+		{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } },
+		{ token: "MapDisplayProperties", label: "Properties to display (comma-delimited)", type: "text", cookieKey: "displayProps", kind: "string", readVar: function() { return String(displayProps); } },
+		{ token: "MapStyle", label: "Map style", type: "select", choices: __LMBMW_STYLE_CHOICES, cookieKey: "mapStyle", kind: "string", readVar: function() { return String(mapStyle).toLowerCase(); } },
+		{ token: "MapMarkerStyle", label: "Marker style", type: "select", choices: [["pins", "Pins"], ["circles", "Circles"]], cookieKey: "markerStyle", kind: "string", readVar: function() { return markerStyle === "circles" ? "circles" : "pins"; } },
+		{ token: "MapShowRoadLabels", label: "Show road labels", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showRoadLabels", kind: "bool", readVar: function() { return String(toBooleanSetting(showRoadLabels)); } },
+		{ token: "MapShowTiltControls", label: "Show map tilt/rotation controls", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapTiltControls", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapTiltControls)); } },
+		{ token: "MapDisableClustering", label: "Disable marker clustering", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "disableClustering", kind: "bool", readVar: function() { return String(toBooleanSetting(disableClustering)); } },
+		{ token: "HideMapOptions", label: "Hide the options bar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "hideMapOptionsByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(hideMapOptionsByDefault)); } },
+		{ token: "ShowMapSidebar", label: "Show the sidebar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapSidebarByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapSidebarByDefault)); } },
+		{ token: "AutoResetMapOnRefresh", label: "Auto-zoom on refresh", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "autoResetMapOnRefresh", kind: "bool", readVar: function() { return String(toBooleanSetting(autoResetMapOnRefresh)); } },
+		{ token: "MapIgnoreCleared", label: "Hide items with no alerts", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCleared", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCleared)); } },
+		{ token: "MapIgnoreWarnings", label: "Hide items in Warning", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showWarnings", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showWarnings)); } },
+		{ token: "MapIgnoreErrors", label: "Hide items in Error", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showErrors", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showErrors)); } },
+		{ token: "MapIgnoreCriticals", label: "Hide items in Critical", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCriticals", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCriticals)); } },
+		{ token: "MapIgnoreSDT", label: "Hide items in SDT", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showSDT", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showSDT)); } },
+		{ token: "MapOnlyShowConnectedItems", label: "Only show items with connections", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showOnlyConnected", kind: "bool", readVar: function() { return String(toBooleanSetting(showOnlyConnected)); } },
+		{ token: "MapShowConnectingLines", label: "Show connecting lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showConnections", kind: "bool", readVar: function() { return String(toBooleanSetting(showConnections)); } },
+		{ token: "MapUseGeodesicLines", label: "Use geodesic (great circle) lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "useGeodesicLines", kind: "bool", readVar: function() { return String(toBooleanSetting(useGeodesicLines)); } },
+		{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } }
+	];
+
+	// Function to read the current value of every configurable setting from the widget's variables...
+	function getConfigOptionValues() {
+		const values = {};
+		__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+			values[opt.token] = opt.readVar();
+		});
+		return values;
+	}
+
+	// The widget's built-in defaults, captured before any dashboard token or saved preference is applied...
+	var __LMBMW_DEFAULT_VALUES = getConfigOptionValues();
+
 	const __LMBMW_MAPOPTS_ELEMENT_TO_KEY = {
 		customGroupFilterField: "groupPathFilter",
 		showCleared: "showCleared",
@@ -2174,6 +2479,82 @@ if (window.RProfiler) {
 		}
 	}
 
+	// Function to apply saved preferences for settings that have no toolbar control (they are read before the map is built)...
+	function applyExtendedCookieOptions() {
+		const o = readMapOptionsCookieObject();
+		if (!o) return;
+
+		if (typeof o.mapStyle === "string" && __LMBMW_ALLOWED_STYLE_VALUES.indexOf(o.mapStyle) >= 0) mapStyle = o.mapStyle;
+		if (typeof o.showRoadLabels === "boolean") showRoadLabels = o.showRoadLabels ? "yes" : "off";
+		if (typeof o.showMapTiltControls === "boolean") showMapTiltControls = o.showMapTiltControls;
+		if (typeof o.disableClustering === "boolean") disableClustering = o.disableClustering;
+		if (typeof o.hideMapOptionsByDefault === "boolean") hideMapOptionsByDefault = o.hideMapOptionsByDefault;
+		if (typeof o.showMapSidebarByDefault === "boolean") showMapSidebarByDefault = o.showMapSidebarByDefault;
+		if (typeof o.useGeodesicLines === "boolean") useGeodesicLines = o.useGeodesicLines;
+		if (typeof o.parallelConnectionCurvature === "number" && Number.isFinite(o.parallelConnectionCurvature)) {
+			parallelConnectionCurvature = o.parallelConnectionCurvature;
+		}
+
+		if (typeof o.mapLocationProperty === "string" && o.mapLocationProperty.trim() !== "") {
+			mapLocationProperty = o.mapLocationProperty.trim();
+		}
+
+		if (typeof o.displayProps === "string") displayProps = o.displayProps;
+		if (typeof o.mapInstanceDatasource === "string") {
+			mapInstanceDatasource = o.mapInstanceDatasource.trim();
+			// Mapping instances requires a datasource, so fall back to groups when none is configured...
+			if (mapSourceType === "instances" && mapInstanceDatasource === "") {
+				mapSourceType = "groups";
+			}
+
+		}
+
+	}
+
+	// Function to read one setting's value from a saved-preferences object (undefined when the setting is not saved)...
+	function getConfigOptionCookieValue(opt, o) {
+		if (opt.cookieGet) return opt.cookieGet(o);
+		const raw = o[opt.cookieKey];
+		if (opt.kind === "bool") return typeof raw === "boolean" ? String(raw !== !!opt.invert) : undefined;
+		if (opt.kind === "number") return typeof raw === "number" && Number.isFinite(raw) ? String(raw) : undefined;
+		return typeof raw === "string" ? raw : undefined;
+	}
+
+	// Function to store one setting's value in a saved-preferences object...
+	function setConfigOptionCookieValue(opt, o, value) {
+		if (opt.cookieSet) {
+			opt.cookieSet(o, value);
+		} else if (opt.kind === "bool") {
+			o[opt.cookieKey] = (value === "true") !== !!opt.invert;
+		} else if (opt.kind === "number") {
+			o[opt.cookieKey] = Number(value);
+		} else {
+			o[opt.cookieKey] = value;
+		}
+
+	}
+
+	// Function to remove one setting from a saved-preferences object...
+	function clearConfigOptionCookieValue(opt, o) {
+		if (opt.cookieClear) {
+			opt.cookieClear(o);
+		} else {
+			delete o[opt.cookieKey];
+		}
+
+	}
+
+	// Function to get each setting's value as the user currently sees it (the baseline plus any saved preferences)...
+	function getConfigOptionCurrentValues() {
+		const values = Object.assign({}, __LMBMW_BASELINE_VALUES);
+		const o = readMapOptionsCookieObject() || {};
+		__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+			const saved = getConfigOptionCookieValue(opt, o);
+			if (saved !== undefined) values[opt.token] = saved;
+		});
+		return values;
+	}
+
 	// Function to apply saved toolbar options from the dashboard cookie...
 	function applyPersistedMapOptionsFromCookie() {
 		const o = readMapOptionsCookieObject();
@@ -2287,6 +2668,280 @@ if (window.RProfiler) {
 	function saveGroupFilterToCookie() {
 		const gp = (_dom.customGroupFilterField.value || "").trim();
 		saveMapOptionsToCookie({ groupPathFilter: gp || groupPathFilter });
+	}
+
+	// Rows currently shown in the "Configure defaults" dialog, and whether a save is in progress...
+	var _configureDefaultsRows = [];
+	var _configureDefaultsSaving = false;
+
+	// Function to show messages in the "Configure defaults" dialog. Each message is { ok: boolean, text: string }...
+	function setConfigureDefaultsStatus(messages) {
+		const statusEl = getBetterMapElementById("configureDefaultsStatus");
+		if (!statusEl) return;
+		statusEl.textContent = "";
+		messages.forEach(function(message) {
+			const line = document.createElement("div");
+			line.className = message.ok ? "cdStatusOk" : "cdStatusError";
+			line.textContent = message.text;
+			statusEl.appendChild(line);
+		});
+	}
+
+	// Function to build one row (label, control, and "Apply for everyone" checkbox) of the "Configure defaults" dialog...
+	function buildConfigureDefaultsRow(opt, currentValue) {
+		const defaultValue = __LMBMW_DEFAULT_VALUES[opt.token];
+		const row = document.createElement("div");
+		row.className = "cdRow";
+
+		const controlId = "cdControl_" + opt.token;
+		const label = document.createElement("label");
+		label.className = "cdLabel";
+		label.setAttribute("for", controlId);
+		label.textContent = opt.label;
+		label.title = "Dashboard token: " + opt.token;
+		row.appendChild(label);
+
+		const controlWrap = document.createElement("span");
+		controlWrap.className = "cdControl";
+		let control;
+		if (opt.type === "select") {
+			control = document.createElement("select");
+			const choices = opt.choices.slice();
+			if (!choices.some(function(choice) { return choice[0] === currentValue; })) {
+				choices.push([currentValue, currentValue]);
+			}
+
+			choices.forEach(function(choice) {
+				const option = document.createElement("option");
+				option.value = choice[0];
+				option.textContent = choice[1] + (choice[0] === defaultValue ? " (default)" : "");
+				if (opt.unavailable && opt.unavailable(choice[0]) && choice[0] !== currentValue) {
+					option.disabled = true;
+					option.textContent += " (API key required)";
+				}
+
+				control.appendChild(option);
+			});
+			control.value = currentValue;
+		} else {
+			control = document.createElement("input");
+			control.type = opt.type === "number" ? "number" : "text";
+			if (opt.type === "number") {
+				control.min = "0";
+				control.max = "120";
+				control.step = "1";
+			}
+
+			control.value = currentValue;
+			control.placeholder = defaultValue === "" ? "(none) (default)" : defaultValue + " (default)";
+			// Show "(default)" beside text boxes whose value matches the default...
+			const hint = document.createElement("span");
+			hint.className = "cdDefaultHint";
+			const updateHint = function() {
+				const typed = control.value.trim();
+				hint.textContent = (typed === defaultValue || (typed === "" && opt.type !== "select")) ? "(default)" : "";
+			};
+			control.addEventListener("input", updateHint);
+			updateHint();
+			controlWrap.appendChild(control);
+			controlWrap.appendChild(hint);
+		}
+
+		control.id = controlId;
+		if (opt.type === "select") controlWrap.appendChild(control);
+		row.appendChild(controlWrap);
+
+		const applyWrap = document.createElement("label");
+		applyWrap.className = "cdApply";
+		const apply = document.createElement("input");
+		apply.type = "checkbox";
+		apply.id = "cdApply_" + opt.token;
+		if (!dashboardID) {
+			apply.disabled = true;
+			applyWrap.title = "The current dashboard could not be determined";
+		} else {
+			applyWrap.title = "Also update the dashboard's " + opt.token + " token so this applies to everyone (requires permission to edit the dashboard)";
+		}
+
+		apply.setAttribute("aria-label", "Apply for everyone: " + opt.label);
+		applyWrap.appendChild(apply);
+		row.appendChild(applyWrap);
+
+		_configureDefaultsRows.push({ opt: opt, control: control, apply: apply });
+		return row;
+	}
+
+	// Function to open the "Configure defaults" dialog, filled with each setting's current value...
+	function showConfigureDefaults() {
+		const overlay = getBetterMapElementById("configureDefaultsOverlay");
+		const rowsEl = getBetterMapElementById("configureDefaultsRows");
+		if (!overlay || !rowsEl) return;
+
+		const current = getConfigOptionCurrentValues();
+		rowsEl.textContent = "";
+		_configureDefaultsRows = [];
+		__LMBMW_CONFIG_OPTIONS.forEach(function(opt) {
+			rowsEl.appendChild(buildConfigureDefaultsRow(opt, current[opt.token]));
+		});
+		setConfigureDefaultsStatus([]);
+		getBetterMapElementById("configureDefaultsReloadButton").style.display = "none";
+		getBetterMapElementById("configureDefaultsSaveButton").disabled = false;
+		overlay.classList.add("visible");
+	}
+
+	// Function to close the "Configure defaults" dialog...
+	function closeConfigureDefaults() {
+		const overlay = getBetterMapElementById("configureDefaultsOverlay");
+		if (overlay) overlay.classList.remove("visible");
+	}
+
+	// Function to reload the dashboard so saved defaults take effect...
+	function reloadConfigureDefaults() {
+		try {
+			parent.location.reload();
+		} catch (e) {
+			window.location.reload();
+		}
+
+	}
+
+	// Function to add, change, or remove tokens on the current dashboard. Each change is { name, value } where a null value removes the token.
+	// Resolves to { status: "updated" | "unchanged" | "denied" | "error", message }...
+	async function updateDashboardTokens(changes) {
+		if (!dashboardID) return { status: "error", message: "The current dashboard could not be determined." };
+
+		const resourcePath = `/dashboard/dashboards/${dashboardID}`;
+		try {
+			const dashboard = await LMClient({ resourcePath: resourcePath, httpVerb: "GET" });
+			const tokens = (Array.isArray(dashboard.widgetTokens) ? dashboard.widgetTokens : []).map(function(t) { return Object.assign({}, t); });
+			let changed = false;
+			changes.forEach(function(change) {
+				// Inherited tokens belong to a parent group and cannot be edited here, so only match the dashboard's own...
+				const index = tokens.findIndex(function(t) { return t.name === change.name && t.type !== "inherited"; });
+				if (change.value === null) {
+					if (index >= 0) {
+						tokens.splice(index, 1);
+						changed = true;
+					}
+
+				} else if (index >= 0) {
+					if (String(tokens[index].value) !== change.value) {
+						tokens[index].value = change.value;
+						changed = true;
+					}
+
+				} else {
+					tokens.push({ name: change.name, value: change.value });
+					changed = true;
+				}
+
+			});
+			if (!changed) return { status: "unchanged" };
+
+			const postBody = {};
+			["name", "description", "groupId", "groupName", "sharable", "owner", "useDynamicWidget", "widgetsConfig"].forEach(function(key) {
+				if (dashboard[key] !== undefined) postBody[key] = dashboard[key];
+			});
+			postBody.widgetTokens = tokens;
+			await LMClient({ resourcePath: resourcePath, httpVerb: "PUT", postBody: postBody });
+			return { status: "updated" };
+		} catch (error) {
+			if (error && (error.status === 401 || error.status === 403)) return { status: "denied" };
+			return { status: "error", message: (error && error.message) || "Unknown error" };
+		}
+	}
+
+	// Function to save the "Configure defaults" dialog to the user's preferences cookie and, where requested, to the dashboard's tokens...
+	async function saveConfigureDefaults() {
+		if (_configureDefaultsSaving) return;
+
+		// Read and validate what the user chose. A blank text box means "use the default"...
+		const chosen = {};
+		for (let i = 0; i < _configureDefaultsRows.length; i++) {
+			const row = _configureDefaultsRows[i];
+			const defaultValue = __LMBMW_DEFAULT_VALUES[row.opt.token];
+			let value = String(row.control.value).trim();
+			if (row.opt.type !== "select" && value === "") value = defaultValue;
+			if (row.opt.type === "number") {
+				const parsed = Number(value);
+				if (!Number.isFinite(parsed) || parsed < 0 || parsed > 120) {
+					setConfigureDefaultsStatus([{ ok: false, text: row.opt.label + " must be a number from 0 to 120. Nothing was saved." }]);
+					return;
+				}
+
+				value = String(parsed);
+			}
+
+			chosen[row.opt.token] = value;
+		}
+
+		if (chosen.MapSourceType === "instances" && chosen.MapInstanceDatasource === "") {
+			setConfigureDefaultsStatus([{ ok: false, text: "The Instances map type requires an instance datasource name. Nothing was saved." }]);
+			return;
+		}
+
+		_configureDefaultsSaving = true;
+		const saveButton = getBetterMapElementById("configureDefaultsSaveButton");
+		saveButton.disabled = true;
+		const messages = [];
+		setConfigureDefaultsStatus([{ ok: true, text: "Saving..." }]);
+
+		try {
+			// Dashboard first, since a successful update changes what the widget uses when no preference is saved...
+			const changes = _configureDefaultsRows.filter(function(row) { return row.apply.checked; }).map(function(row) {
+				const token = row.opt.token;
+				return { name: token, value: chosen[token] === __LMBMW_DEFAULT_VALUES[token] ? null : chosen[token] };
+			});
+			if (changes.length > 0) {
+				const result = await updateDashboardTokens(changes);
+				if (result.status === "updated" || result.status === "unchanged") {
+					changes.forEach(function(change) {
+						__LMBMW_BASELINE_VALUES[change.name] = chosen[change.name];
+					});
+					messages.push({ ok: true, text: result.status === "updated" ? "Dashboard updated: " + changes.length + " token setting(s) now apply for everyone." : "Dashboard tokens already matched the selected options." });
+				} else if (result.status === "denied") {
+					messages.push({ ok: false, text: "Dashboard NOT updated: you do not have permission to edit this dashboard's tokens (or the API credentials used by this widget lack that permission)." });
+				} else {
+					messages.push({ ok: false, text: "Dashboard NOT updated: " + result.message });
+				}
+
+			}
+
+			// Then the user's own preferences. A setting equal to what the widget would use anyway is removed rather than saved...
+			const o = Object.assign({}, readMapOptionsCookieObject() || {});
+			_configureDefaultsRows.forEach(function(row) {
+				const token = row.opt.token;
+				if (chosen[token] === __LMBMW_BASELINE_VALUES[token]) {
+					clearConfigOptionCookieValue(row.opt, o);
+				} else {
+					setConfigOptionCookieValue(row.opt, o, chosen[token]);
+				}
+
+			});
+			const hasSettings = Object.keys(o).some(function(key) { return key !== "v"; });
+			let cookieOk;
+			if (hasSettings) {
+				o.v = 1;
+				writeMapOptionsCookieObject(o);
+				cookieOk = JSON.stringify(readCookieObjectByName(getMapOptionsCookieName())) === JSON.stringify(o);
+			} else {
+				clearMapOptionsCookie();
+				cookieOk = readMapOptionsCookieObject() === null;
+			}
+
+			messages.push(cookieOk ? { ok: true, text: "Saved to your user preferences for this widget." } : { ok: false, text: "Your preferences could not be saved (the browser may be blocking cookies)." });
+			if (messages.some(function(message) { return message.ok; })) {
+				getBetterMapElementById("configureDefaultsReloadButton").style.display = "inline-block";
+				messages.push({ ok: true, text: "Reload the dashboard to apply the changes." });
+			}
+
+		} catch (error) {
+			messages.push({ ok: false, text: "Unexpected error while saving: " + ((error && error.message) || error) });
+		}
+
+		setConfigureDefaultsStatus(messages);
+		saveButton.disabled = false;
+		_configureDefaultsSaving = false;
 	}
 
 	// Function to show the release notes overlay...
@@ -2903,6 +3558,7 @@ if (window.RProfiler) {
 		gearIcon: getBetterMapElementById("gearIcon"),
 		gearIconChevron: getBetterMapElementById("gearIconChevron"),
 		releaseNotesOverlay: getBetterMapElementById("releaseNotesOverlay"),
+		configureDefaultsOverlay: getBetterMapElementById("configureDefaultsOverlay"),
 	}
 
 	// Attach event listeners to elements with data-bmw-action attributes (CSP compliance)...
@@ -2985,6 +3641,11 @@ if (window.RProfiler) {
 	const __LMBMW_DASHBOARD_ID_MATCH = pathName.match(/\/dashboards-(\d+)/i);
 	const dashboardID = __LMBMW_DASHBOARD_ID_MATCH ? __LMBMW_DASHBOARD_ID_MATCH[1] : "";
 	const widgetID = getContainingWidgetId();
+
+	// What the widget uses without any saved preference: the built-in default, or the dashboard token when one is set...
+	var __LMBMW_BASELINE_VALUES = getConfigOptionValues();
+	// Apply saved preferences for settings that are read before the map is built...
+	applyExtendedCookieOptions();
 
 	// Note our original tilt & heading values...
 	const defaultMapTilt = mapTilt;
@@ -3682,11 +4343,49 @@ if (window.RProfiler) {
 	const _geocodeStartTimes = [];
 	let _geocodePumpTimer = null;
 	const _geocodeRetryTimers = new Set();
+	// Lookups shared by address text, each holding its result or the callers still waiting for it...
+	const _geocodeByAddress = new Map();
 
 	// Function to queue a geocode request, keeping only a few in flight at a time...
 	function enqueueGeocode(geocoder, request, callback) {
 		_geocodeQueue.push({ geocoder: geocoder, request: request, callback: callback, attempts: 0 });
 		pumpGeocodeQueue();
+	}
+
+	// Function to geocode an address once however many items share it...
+	// Items at the same address (several instances or resources at one site) each ask for it separately, so lookups are shared by address text. A lookup already in flight collects the extra callers, and a finished successful one answers later callers straight away. Failed lookups are forgotten so a later pass can try them again...
+	function enqueueGeocodeOnce(geocoder, address, callback) {
+		const key = String(address).trim().toLowerCase();
+		const known = _geocodeByAddress.get(key);
+		if (known && known.done) {
+			callback(known.results, known.status);
+			return;
+		}
+
+		if (known) {
+			known.waiters.push(callback);
+			return;
+		}
+
+		const entry = { done: false, results: null, status: null, waiters: [callback] };
+		_geocodeByAddress.set(key, entry);
+		enqueueGeocode(geocoder, { 'address': address }, function(results, status) {
+			entry.done = true;
+			entry.results = results;
+			entry.status = status;
+			if (status !== "OK" && _geocodeByAddress.get(key) === entry) {
+				_geocodeByAddress.delete(key);
+			}
+
+			// Every caller gets its answer even if one of them throws...
+			entry.waiters.splice(0).forEach(function(waiter) {
+				try {
+					waiter(results, status);
+				} catch (error) {
+					console.error(`Map ${widgetID}: geocode callback failed: ${(error && error.message) || error}`);
+				}
+			});
+		});
 	}
 
 	// Function to start queued geocode requests within the rate and concurrency limits...
@@ -3752,6 +4451,7 @@ if (window.RProfiler) {
 
 		_geocodeStartTimes.length = 0;
 		_geocodeQueue.length = 0;
+		_geocodeByAddress.clear();
 	}
 
 	// For holding our LM group data...
@@ -3954,6 +4654,165 @@ if (window.RProfiler) {
 		}
 	}
 	
+	// A separate record for reloads prompted by blocked map tiles or data, kept apart so a stylesheet that loads fine cannot re-arm it and cause a reload loop when the portal really does forbid those requests...
+	var betterMapViolationReloadKey = "betterMapViolationReloadAttempted";
+
+	// How long a reload record is honoured before it is treated as left over from an earlier visit...
+	var betterMapReloadRecordMaxAgeMs = 60000;
+
+	// Hosts the map depends on to draw itself (its tiles and Google's own services)...
+	var betterMapCoreMapHostPattern = /(^|\.)(googleapis|gstatic|google|ggpht|googleusercontent)\.com$/i;
+	var _betterMapViolationWatchCancel = null;
+
+	// Function to find the outermost window this widget is allowed to reload...
+	// The widget runs inside a dashboard iframe, and reloading that frame only re-runs the widget under the policy it already inherited. The policy travels with the top-level document, so that is the one to re-request. Reading a location across origins throws, which doubles as the access test and lets the search fall back to the nearest window it can actually use.
+	function findBetterMapReloadableWindow() {
+		var candidates = [];
+		// Assume the widget is framed initially...
+		var framed = true;
+
+		// Try to determine if the widget is framed...
+		try {
+			framed = !!(window.top && window.top !== window);
+			if (framed) {
+				candidates.push(window.top);
+			}
+		} catch (error) {
+			// Even reaching window.top can throw across origins, and it only throws when this really is framed...
+			framed = true;
+		}
+
+		try {
+			if (window.parent && window.parent !== window && candidates.indexOf(window.parent) === -1) {
+				candidates.push(window.parent);
+			}
+		} catch (error) {
+			// As above, the parent may be out of reach...
+		}
+
+		// Reloading the widget's own frame cannot replace a policy that arrived with the top-level document, so this window is only worth trying when nothing sits above it...
+		if (!framed) {
+			candidates.push(window);
+		}
+
+		for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+			try {
+				var candidateLocation = candidates[candidateIndex].location;
+				if (typeof candidateLocation.href === "string" && typeof candidateLocation.reload === "function") {
+					return candidates[candidateIndex];
+				}
+			} catch (error) {
+				// Out of reach from here, so try the next window in...
+			}
+		}
+
+		return null;
+	}
+
+	// Function to reload the page holding this widget once, so that the dashboard's own Content Security Policy is the one in force...
+	// LogicMonitor's portal is a single-page application whose dashboards page is served with a different policy than its other pages. A user who lands somewhere else first and then navigates to a dashboard is still governed by the policy that arrived with that first document, and that policy blocks this widget's CDN assets. Re-requesting the top-level document at the dashboard URL brings the correct policy with it. The attempt is recorded in sessionStorage and made at most once per tab, so a portal that genuinely forbids the CDN reports the problem instead of reloading forever. If sessionStorage cannot be reached there is no way to remember the attempt, so the page is deliberately left alone rather than risk an endless reload.
+	function reloadForStaleContentPolicy(recordKey) {
+		// The stylesheet check uses its own record unless a caller supplies another...
+		recordKey = recordKey || betterMapViolationReloadKey;
+		if (betterMapRegistry.policyReloadHandled) {
+			return;
+		}
+
+		betterMapRegistry.policyReloadHandled = true;
+		// Resolved before anything is recorded, so an unreachable page cannot use up the one reload this tab is allowed...
+		var reloadTarget = findBetterMapReloadableWindow();
+		if (!reloadTarget) {
+			console.error(`Map ${widgetID}: the page holding this widget cannot be reached from inside the widget frame, so it will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		var alreadyAttempted;
+		try {
+			alreadyAttempted = window.sessionStorage.getItem(recordKey);
+		} catch (error) {
+			console.error(`Map ${widgetID}: cannot tell whether this page has already reloaded (${(error && error.message) || error}), so it will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		// A record only counts while it is recent. One left behind by an earlier visit (the page was navigated away from before the quiet period ended) says nothing about this one, and honouring it would stop a stale policy from ever being repaired again in this tab...
+		if (alreadyAttempted && Date.now() - Number(alreadyAttempted) > betterMapReloadRecordMaxAgeMs) {
+			alreadyAttempted = null;
+		}
+
+		if (alreadyAttempted) {
+			console.error(`Map ${widgetID}: this page already reloaded once and the problem is still there, so the Content Security Policy is not a stale one left behind by another portal page. Leaving the page alone.`);
+			return;
+		}
+
+		try {
+			window.sessionStorage.setItem(recordKey, String(Date.now()));
+		} catch (error) {
+			console.error(`Map ${widgetID}: cannot record a reload attempt (${(error && error.message) || error}), so the page will not be reloaded automatically. Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			return;
+		}
+
+		console.warn(`Map ${widgetID}: reloading ${reloadTarget === window ? "this page" : "the page holding this widget"} once so the dashboard's Content Security Policy is applied instead of the one carried over from a previously visited portal page...`);
+
+		// Reloaded from a timer rather than from inside an event handler, since the document is often still loading when the verdict is reached...
+		setTimeout(function() {
+			try {
+				reloadTarget.location.reload();
+			} catch (error) {
+				console.error(`Map ${widgetID}: reloading the page holding this widget failed (${(error && error.message) || error}). Refresh the browser page manually to pick up the dashboard's Content Security Policy.`);
+			}
+		}, 0);
+	}
+
+	// Function to decide whether a Content Security Policy report means the map cannot draw or load its data...
+	// Only requests the map depends on count: Google Maps images and connections, and the USGS feed while the earthquake overlay is selected. Other optional overlays are ignored, so a portal that deliberately blocks one of them is not reloaded on its account...
+	function isBetterMapCoreViolation(event) {
+		var directive = String((event && (event.effectiveDirective || event.violatedDirective)) || "");
+		if (!/^(img-src|connect-src)/.test(directive)) {
+			return false;
+		}
+
+		var blocked = String((event && event.blockedURI) || "");
+		var host = blocked;
+		try {
+			host = new URL(blocked).hostname;
+		} catch (error) {
+			// A report can name only an origin or a keyword such as "inline", which is compared as it is...
+		}
+
+		if (betterMapCoreMapHostPattern.test(host)) {
+			return true;
+		}
+
+		return host === "earthquake.usgs.gov" && additionalOverlayOption === "earthquakes";
+	}
+
+	// Function to reload the page once when the map's own requests are blocked by a Content Security Policy...
+	// A stale policy carried over from another portal page blocks the map tiles and data feeds even though the script itself loaded. The reload record expires on its own, so a portal that truly forbids these requests is not reloaded in a loop...
+	function watchBetterMapPolicyViolations() {
+		// Function to drop the listener...
+		function stopWatching() {
+			document.removeEventListener("securitypolicyviolation", onPolicyViolation);
+			_betterMapViolationWatchCancel = null;
+		}
+
+		// Function to react to a blocked request that the map depends on...
+		function onPolicyViolation(event) {
+			if (!isBetterMapCoreViolation(event)) {
+				return;
+			}
+
+			stopWatching();
+			console.error(`Map ${widgetID}: a Content Security Policy (${event.effectiveDirective || event.violatedDirective}) blocked ${event.blockedURI}.`);
+			reloadForStaleContentPolicy(betterMapViolationReloadKey);
+		}
+
+		document.addEventListener("securitypolicyviolation", onPolicyViolation);
+		_betterMapViolationWatchCancel = stopWatching;
+	}
+
+	// Reload once if the policy blocks the map's own tiles or data...
+	watchBetterMapPolicyViolations();
+
 	// Start initialization when DOM is ready...
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', ensureMapInitialized);
@@ -5525,7 +6384,7 @@ if (window.RProfiler) {
 								// Attempt to geocode the address...
 								geocodesToDo++;
 								updateGeocodingStatus();
-								enqueueGeocode(geocoder, {'address': address}, function(results, status) {
+								enqueueGeocodeOnce(geocoder, address, function(results, status) {
 									geocodeComplete();
 									if (status == 'OK') {
 										// Grab the longitude/latitude from the results...
@@ -6180,7 +7039,7 @@ if (window.RProfiler) {
 	// Function to build the tsunami warning banner shown in an earthquake's popup...
 	function buildTsunamiWarningBannerHtml(tsunamiWarningHtml) {
 		var svg = '\x3csvg width="35px" height="35px" viewBox="0 0 60.601004 60.601004" xmlns="http://www.w3.org/2000/svg"\x3e' +
-			'\x3cpath d="m 57.316128,56.958628 c 1.125,0 2.225,-0.5825 2.825,-1.63125 0.6125,-1.04625 0.5625,-2.28875 0,-3.265 L 33.128628,5.2773777 c -0.5625,-0.97375 -1.6125,-1.635 -2.8375,-1.635 -1.2,0.0025 -2.25,0.66125 -2.8125,1.635 L 0.46612771,52.062378 c -0.575,0.97625 -0.6125,2.21875 -0.0125,3.265 0.61249999,1.04875 1.69999999,1.63125 2.83749999,1.63125 l 54.0250003,0" fill="#000000" fill-rule="nonzero"/\x3e' +
+			'\x3cpath d="m 57.316128,56.958628 c 1.125,0 2.225,-0.5825 2.825,-1.63125 0.6125,-1.04625 0.5625,-2.28875 0,-3.265 L 33.128628,5.2773777 c -0.5625,-0.97375 -1.6125,-1.635 -2.8375,-1.635 -1.2,0.0025 -2.25,0.66125 -2.8125,1.635 L 0.46612771,52.062378 c -0.575,0.97625 -0.6125,2.21875 -0.0125,3.265 0.61249999,1.04875 1.69999999,1.63125 2.83749999,1.63125 l 54.0250003,0" fill="orangered" fill-rule="nonzero"/\x3e' +
 			'\x3cpath d="m 30.291127,9.0848757 -13.85,23.9900003 c 14.9125,-7.8575 22.4375,-2.24875 24.7875,3.58875 l -0.4625,0.26625 c -0.3625,-0.3475 -0.775,-0.65625 -1.2375,-0.935 -3.1125,-1.86375 -6.9375,-1.21 -8.55,1.46625 -1.6125,2.685 -0.3875,6.37375 2.725,8.24125 6.1375,3.68625 13.975,2.81 18.725,1.71125 L 30.291127,9.0848757" fill="white" fill-rule="evenodd"/\x3e' +
 		'\x3c/svg\x3e';
 		return '\x3cdiv class="tsunami-warning-banner"\x3e' +
@@ -8485,6 +9344,10 @@ if (window.RProfiler) {
 		debouncedSaveCache.cancel();
 		debouncedHandleMapOptionsAreaChange.cancel();
 		disconnectPendingElementWaiters();
+		if (_betterMapViolationWatchCancel) {
+			_betterMapViolationWatchCancel();
+		}
+
 		document.removeEventListener("DOMContentLoaded", ensureMapInitialized);
 		if (_currentRefreshController && !_currentRefreshController.signal.aborted) {
 			_currentRefreshController.abort();
@@ -8526,14 +9389,18 @@ if (window.RProfiler) {
 
 	var betterMapApi = {
 		clearCache,
+		closeConfigureDefaults,
 		closeReleaseNotes,
 		enableWeather,
 		fitClusterBounds,
 		groupkeyHandler,
 		refreshGroupData,
+		reloadConfigureDefaults,
 		resetGroupFilter,
 		resetZoom,
+		saveConfigureDefaults,
 		selectMapType,
+		showConfigureDefaults,
 		showReleaseNotes,
 		toggleMiscOptions
 	};

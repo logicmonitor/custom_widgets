@@ -32,7 +32,7 @@ A fully custom-made widget to overcome some limitations of LogicMonitor's core M
 - More informative tips when clicking a marker, with the ability to include custom properties
 - The ability to show colored lines representing status of connections between locations
 
-## "CDN" vs "Full" Version
+### "CDN" vs "Full" Version
 
 There are two different versions of the widget's source code:
 
@@ -43,14 +43,14 @@ There are two different versions of the widget's source code:
 	- **Pros**: Will work in almost every circumstance if embedded into a webpage outside of your LogicMonitor.
 	- **Cons**: Newer versions might no longer work due to size of the code. Requires manual effort to keep it updated with the latest updates published here.
 
-## Prerequisites
+### Prerequisites
 
 - Groups, resources, or services with valid addresses set in the usual 'location' property (alternatively you can specify a custom location property via the 'MapLocationProperty' dashboard token).
 - The 'Allow Scripts in Dashboard Text Widget' setting under **Settings / Security** must be enabled.
 - If you want to show connections between locations and their status, load the [Set Better Map Widget Connections](LogicModules/Set_Better_Map_Widget_Connections.json) PropertySource into your portal.
 - As a best practice, it is recommended to create a LogicMonitor API credential (either LMv1 or bearer token) with only read-only permissions. Those credentials can be passed to the widget either via dashboard tokens (see below) or hard-coded into the appropriate placeholders near the top of the script.
 
-## Initial Configuration
+### Initial Configuration
 
 1. Create a new Text widget on your dashboard.
 2. Set the widget's Refresh Frequency to the maximum available (15 minutes). The widget's code automatically refreshes data via API calls, so we don't need to rely on LogicMonitor to refresh the widget itself.
@@ -64,7 +64,7 @@ There are two different versions of the widget's source code:
 4. Upload the sample dashboard you downloaded in step 1.
 5. Modify any of the defaults to suite your needs. You can then also easily close the map widget to any other dashboard as needed.
 
-## Usage
+### Usage
 
 _**Note:** Due to some changes in Google Maps, if you don't see the map right away please refresh the page. That resolves the majority of issues._
 
@@ -75,8 +75,15 @@ By default the map will auto-refresh every 2 minutes, though that's configurable
 Note that by default the zoom level of the map will _not_ auto-reset on refreshes to ensure that all markers are visible. Enabling that feature can be very useful when filtering on specific severities and new matching items appear, especially when displayed on overhead monitors.
 
 Visibility of the toolbar along the top of the widget can be toggled using the button in the upper-left corner of the map.
+<br>
 
-## Customizing Better Map Widget
+### Widget Interface
+
+![Image](https://raw.githubusercontent.com/logicmonitor/custom_widgets/main/Sample%20Dashboards/Screenshots/Better_Map_Widget_interface.png?raw=true)
+
+The image above provides an overview for most of the widget controls. Selections you choose in the toolbar are persisted between sessions (using a browser cookie). If you ever want to reset a widget back to its defaults, click the gear icon in the widget's toolbar to see the additional configuration options, then click the recycle icon.
+
+### Customizing Better Map Widget
 
 Behavior of the widget can be customized using the following optional dashboard tokens:
 
@@ -112,13 +119,15 @@ Behavior of the widget can be customized using the following optional dashboard 
 - **MapConnectionCurvature**: Screen-pixel offset used to separate parallel connection lines between the same endpoints. Set to 0 for straight lines. Default is 18.
 - **MapUseGeodesicLines**: If "`false`" then connection lines are drawn as straight Mercator lines instead of great circles. Default is "`true`".
 
-## Widget Interface
+#### Configure defaults
 
-![Image](https://raw.githubusercontent.com/logicmonitor/custom_widgets/main/Sample%20Dashboards/Screenshots/Better_Map_Widget_interface.png?raw=true)
+Instead of editing dashboard tokens by hand, you can click the gear icon in the toolbar and then **Configure defaults**. The dialog lists every token above except the credentials (API bearer token, API ID/key, Xweather and OpenWeather keys), with the current value selected and the built-in default marked "(default)".
 
-The image above provides an overview for most of the widget controls. Selections you choose in the toolbar are persisted between sessions (using a browser cookie). If you ever want to reset a widget back to its defaults, click the gear icon in the widget's toolbar to see the additional configuration options, then click the recycle icon.
+Saving the dialog stores your choices as a personal preference for that widget (using a browser cookie). Checking the **Apply for everyone** checkbox next to an option also adds or updates the matching token on the current dashboard. This uses the same authentication as the rest of the widget, so it requires permission to edit the dashboard; if you don't have it, the dialog says so and your personal preferences are still saved. Read-only API credentials cannot update tokens.
 
-## Weather Options
+Click **Reload to apply** after saving to reload the dashboard and make the changes take effect.
+
+### Weather Options
 
 The widget has the ability to overlay real-time weather from various sources on the map. Weather can have significant impact on your operations - not just to infrastructure but to employees, customers, partners, and more!
 
@@ -131,7 +140,7 @@ Below are details on the radar options available within the widget:
 - **Xweather Global Radar** - [Xweather](https://www.xweather.com/weather-api) provides a large variety of very detailed weather information such as radar, lightning, storm cells, and more. It does require an API key, however. If you have a personal weather station - such as one from Ecowitt, Aeris Weather, Ambient Weather, Davis Weather, etc. - Xweather provides a level of free API access when you feed your station's weather data to their platform.
 - **OpenWeather Global Radar** - [OpenWeather](https://openweathermap.org/) provides a similarly large list of weather information but also requires an API key. At time of this writing, they offer 1,000 API calls/day for free for their newer, more capable API. By default I use an older API method that doesn't provide as much radar detail but supports more calls/day.
 
-## Showing Connections between Locations
+### Showing Connections between Locations
 
 Better Map Widget allows a way to represent connectivity between locations. Currently this only supports alert status of instances of the "SNMP_Network_Interfaces" datasource, any datasource with "VPN" in the name, and LM Uptime instances.
 
@@ -141,7 +150,7 @@ To configure:
 
 For example: Setting a `custom_map_connection` instance-level property with a value of `London WAN > 192.168.1.10` on a network interface would show a line titled "London WAN" connecting that resource to the resource monitored as 192.168.1.10. The line's color and tooltip will indicate the current alert status of that interface. The PropertySource automatically configures those instance-level properties as resource-level properties, along with other necessary data for the widget to use.
 
-## External Dependencies
+### External Dependencies
 
 Below is a domain list for external APIs used by Better Map Widget for various data:
 
@@ -173,7 +182,7 @@ This script was created in response to a customer needing a quick way to drill-d
 
 To use this, just add a Text widget to your dashboard and in the widget's configuration screen click the "source" view then paste in this code. You can also just clone this widget to another dashboard on the same portal.
 
-## Customizing Dynamic Dashboard List
+### Customizing Dynamic Dashboard List
 
 Behavior of the widget can be customized using the following optional dashboard tokens:
 
