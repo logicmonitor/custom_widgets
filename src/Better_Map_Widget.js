@@ -16,6 +16,8 @@ var releaseNotes = `
 	<ul>
 		<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission.</li>
 		<li>Fixes for CSP detection.</li>
+		<li>Optimized refresh of geocoding data.</li>
+		<li>Emphasized tsunami warnings when viewing earthquake details.</li>
 	</ul>
 	<h3>Version 3.87</h3>
 	<ul>
@@ -1046,24 +1048,6 @@ var __LMBMW_CONFIG_OPTIONS = [
 	{ token: "MapInstanceDatasource", label: "Instance datasource name", type: "text", cookieKey: "mapInstanceDatasource", kind: "string", readVar: function() { return String(mapInstanceDatasource || "").trim(); } },
 	{ token: "MapLocationProperty", label: "Location property", type: "text", cookieKey: "mapLocationProperty", kind: "string", readVar: function() { return String(mapLocationProperty); } },
 	{ token: "MapGroupPathFilter", label: "Group path filter", type: "text", cookieKey: "groupPathFilter", kind: "string", readVar: function() { return String(groupPathFilter); } },
-	{ token: "MapDisplayProperties", label: "Properties to display (comma-delimited)", type: "text", cookieKey: "displayProps", kind: "string", readVar: function() { return String(displayProps); } },
-	{ token: "MapStyle", label: "Map style", type: "select", choices: __LMBMW_STYLE_CHOICES, cookieKey: "mapStyle", kind: "string", readVar: function() { return String(mapStyle).toLowerCase(); } },
-	{ token: "MapMarkerStyle", label: "Marker style", type: "select", choices: [["pins", "Pins"], ["circles", "Circles"]], cookieKey: "markerStyle", kind: "string", readVar: function() { return markerStyle === "circles" ? "circles" : "pins"; } },
-	{ token: "MapShowRoadLabels", label: "Show road labels", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showRoadLabels", kind: "bool", readVar: function() { return String(toBooleanSetting(showRoadLabels)); } },
-	{ token: "MapShowTiltControls", label: "Show map tilt/rotation controls", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapTiltControls", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapTiltControls)); } },
-	{ token: "MapDisableClustering", label: "Disable marker clustering", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "disableClustering", kind: "bool", readVar: function() { return String(toBooleanSetting(disableClustering)); } },
-	{ token: "HideMapOptions", label: "Hide the options bar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "hideMapOptionsByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(hideMapOptionsByDefault)); } },
-	{ token: "ShowMapSidebar", label: "Show the sidebar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapSidebarByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapSidebarByDefault)); } },
-	{ token: "AutoResetMapOnRefresh", label: "Auto-zoom on refresh", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "autoResetMapOnRefresh", kind: "bool", readVar: function() { return String(toBooleanSetting(autoResetMapOnRefresh)); } },
-	{ token: "MapIgnoreCleared", label: "Hide items with no alerts", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCleared", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCleared)); } },
-	{ token: "MapIgnoreWarnings", label: "Hide items in Warning", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showWarnings", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showWarnings)); } },
-	{ token: "MapIgnoreErrors", label: "Hide items in Error", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showErrors", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showErrors)); } },
-	{ token: "MapIgnoreCriticals", label: "Hide items in Critical", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCriticals", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCriticals)); } },
-	{ token: "MapIgnoreSDT", label: "Hide items in SDT", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showSDT", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showSDT)); } },
-	{ token: "MapOnlyShowConnectedItems", label: "Only show items with connections", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showOnlyConnected", kind: "bool", readVar: function() { return String(toBooleanSetting(showOnlyConnected)); } },
-	{ token: "MapShowConnectingLines", label: "Show connecting lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showConnections", kind: "bool", readVar: function() { return String(toBooleanSetting(showConnections)); } },
-	{ token: "MapUseGeodesicLines", label: "Use geodesic (great circle) lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "useGeodesicLines", kind: "bool", readVar: function() { return String(toBooleanSetting(useGeodesicLines)); } },
-	{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } },
 	{
 		token: "MapShowWeather",
 		label: "Show weather source",
@@ -1097,7 +1081,25 @@ var __LMBMW_CONFIG_OPTIONS = [
 			delete o.weatherType;
 		}
 	},
-	{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } }
+	{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } },
+	{ token: "MapDisplayProperties", label: "Properties to display (comma-delimited)", type: "text", cookieKey: "displayProps", kind: "string", readVar: function() { return String(displayProps); } },
+	{ token: "MapStyle", label: "Map style", type: "select", choices: __LMBMW_STYLE_CHOICES, cookieKey: "mapStyle", kind: "string", readVar: function() { return String(mapStyle).toLowerCase(); } },
+	{ token: "MapMarkerStyle", label: "Marker style", type: "select", choices: [["pins", "Pins"], ["circles", "Circles"]], cookieKey: "markerStyle", kind: "string", readVar: function() { return markerStyle === "circles" ? "circles" : "pins"; } },
+	{ token: "MapShowRoadLabels", label: "Show road labels", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showRoadLabels", kind: "bool", readVar: function() { return String(toBooleanSetting(showRoadLabels)); } },
+	{ token: "MapShowTiltControls", label: "Show map tilt/rotation controls", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapTiltControls", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapTiltControls)); } },
+	{ token: "MapDisableClustering", label: "Disable marker clustering", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "disableClustering", kind: "bool", readVar: function() { return String(toBooleanSetting(disableClustering)); } },
+	{ token: "HideMapOptions", label: "Hide the options bar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "hideMapOptionsByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(hideMapOptionsByDefault)); } },
+	{ token: "ShowMapSidebar", label: "Show the sidebar", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showMapSidebarByDefault", kind: "bool", readVar: function() { return String(toBooleanSetting(showMapSidebarByDefault)); } },
+	{ token: "AutoResetMapOnRefresh", label: "Auto-zoom on refresh", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "autoResetMapOnRefresh", kind: "bool", readVar: function() { return String(toBooleanSetting(autoResetMapOnRefresh)); } },
+	{ token: "MapIgnoreCleared", label: "Hide items with no alerts", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCleared", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCleared)); } },
+	{ token: "MapIgnoreWarnings", label: "Hide items in Warning", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showWarnings", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showWarnings)); } },
+	{ token: "MapIgnoreErrors", label: "Hide items in Error", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showErrors", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showErrors)); } },
+	{ token: "MapIgnoreCriticals", label: "Hide items in Critical", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showCriticals", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showCriticals)); } },
+	{ token: "MapIgnoreSDT", label: "Hide items in SDT", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showSDT", kind: "bool", invert: true, readVar: function() { return String(!toBooleanSetting(showSDT)); } },
+	{ token: "MapOnlyShowConnectedItems", label: "Only show items with connections", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showOnlyConnected", kind: "bool", readVar: function() { return String(toBooleanSetting(showOnlyConnected)); } },
+	{ token: "MapShowConnectingLines", label: "Show connecting lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "showConnections", kind: "bool", readVar: function() { return String(toBooleanSetting(showConnections)); } },
+	{ token: "MapUseGeodesicLines", label: "Use geodesic (great circle) lines", type: "select", choices: __LMBMW_BOOLEAN_CHOICES, cookieKey: "useGeodesicLines", kind: "bool", readVar: function() { return String(toBooleanSetting(useGeodesicLines)); } },
+	{ token: "MapConnectionCurvature", label: "Connection line curvature (0-120)", type: "number", cookieKey: "parallelConnectionCurvature", kind: "number", readVar: function() { return String(parallelConnectionCurvature); } }
 ];
 
 // Function to read the current value of every configurable setting from the widget's variables...
