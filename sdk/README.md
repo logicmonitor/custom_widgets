@@ -10,9 +10,9 @@ A single-file JavaScript library that helps simplify development of custom Logic
 - [Authentication](#authentication)
 - [Widget markup notes](#widget-markup-notes)
 - [API reference](#api-reference)
-  - [Read-only and write-capable functions](#read-only-and-write-capable-functions)
+  <!-- - [Read-only and write-capable functions](#read-only-and-write-capable-functions) -->
   - [Configuration](#configuration)
-  - [Authentication functions](#authentication-functions)
+  - [Authentication Functions](#authentication-functions)
   - [Client](#client)
   - [Errors](#errors)
   - [Query builder](#query-builder)
@@ -39,13 +39,19 @@ The script exposes a global `lm` object used for accessing the SDK's methods tha
 This is a complete, minimal widget. Paste it into a Text widget's 'Code View'. It lists the number of resources that are currently in a normal state.
 
 ```html
-<!-- Optional API credentials. If left as-is, the widget uses integrated authentication. -->
+<!--
+Optional API credentials. If not specified then the widget uses integrated authentication. 
+The dashboard token name (apiBearerToken) within the double hashtags below will be replaced by
+its actual value when LogicMonitor renders the widget.
+-->
 <div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
 
-<!-- Not empty, because LogicMonitor's text editor strips empty elements. The script replaces this text. -->
+<!-- The script replaces this "Loading" text after data has been fetched... -->
 <div id="summary">Loading...</div>
 
+<!-- Load the widget SDK... -->
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+
 <script>
 	// Wait until the widget has finished rendering before touching its elements...
 	lm.context.onReady(async function () {
@@ -91,24 +97,24 @@ The SDK supports multiple forms of LogicMonitor's API authentication to allow fo
 2. **LMv1** - `lm.configure({ accessId, accessKey })` (HMAC-SHA256, signature is base64 of the hex digest)
 3. **Integrated session** (default) - API calls will use the current user's permissions. Requires no configuration inside the portal.
 
-To supply credentials without putting them in the script, add hidden elements to the widget containing the widget tokens (`##apiBearerToken##`, `##apiID##`, `##apiKey##`) and call `lm.auth.fromTokens()`. It reads those elements (`apiBearerTokenToken`, `apiIDToken`, `apiKeyToken` by default) and ignores any token that LogicMonitor left unresolved, so the widget falls back to integrated authentication when no credentials were provided. `lm.auth.mode()` returns `'bearer'`, `'lmv1'` or `'session'`.
+To supply credentials without putting them in the script, add hidden elements to the widget's HTML containing the widget tokens (`##apiBearerToken##`, `##apiID##`, `##apiKey##`). The SDK's `lm.auth.fromTokens()` function reads those elements (`apiBearerTokenToken`, `apiIDToken`, `apiKeyToken` by default) and ignores any token that LogicMonitor left unresolved, so the widget falls back to integrated authentication when no credentials were provided. If needed, you can call `lm.auth.mode()` to return which method the widget is using (`'bearer'`, `'lmv1'` or `'session'`).
+
+Example:
+```html
+<!-- The dashboard token name (apiBearerToken) within the double hashtags below will be replaced by its actual value when LogicMonitor renders the widget... -->
+<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+
+<script>
+	// Tell the SDK to capture the bearer token from the hidden HTML element...
+	lm.auth.fromTokens();
+</script>
+```
 
 ## Widget markup notes
 
 - **Wait for the widget with `lm.context.onReady`.** In testing, a LogicMonitor Text widget can run its scripts before the widget's own elements exist, so a script that looks up elements immediately may find nothing. Run your code inside `lm.context.onReady(function () { ... })`, which waits until the document has loaded.
 - **Do not leave elements empty.** LogicMonitor's widget editor strips empty elements, such as an empty `<ul></ul>` or `<div></div>`, when the widget is saved, and `document.getElementById` then returns `null`. Give placeholder containers some content (for example `<div id="list">Loading...</div>` or `&nbsp;`) and have the script replace it.
 - **Style the right document.** Your widget runs inside an iframe. Use `lm.context.injectStyle` for content the widget renders and `lm.context.injectParentStyle` for the widget card on the dashboard. See [Troubleshooting](#troubleshooting).
-
-## API reference
-
-Conventions used below:
-
-- Functions marked **async** return a promise; use `await` or `.then()`.
-- API failures throw an [`LMError`](#errors). Aborting with an `AbortSignal` throws a standard `AbortError` instead.
-- "Epoch seconds" are Unix timestamps in seconds, which is what LogicMonitor's API uses.
-- Examples assume they run inside an `async` function (such as the one passed to `lm.context.onReady`), and some reuse variables from earlier examples in the same section (for example `dds`, `instance` and `now`).
-- LogicMonitor's interface calls devices "resources", but the API and the SDK's function and field names still say "device" (`lm.getDevices`, `displayName`). This guide says "resource" in prose and "device" in names.
-- Functions marked **Read only** send only `GET` requests (or no request at all) and never create, change or delete anything in your LogicMonitor portal. See [Read-only and write-capable functions](#read-only-and-write-capable-functions).
 
 ### Read-only and write-capable functions
 
@@ -126,12 +132,33 @@ Everything else is read only as far as your portal is concerned:
 - **Context helpers:** they only read the page, except a few that change cookies, styles or the iframe size in the browser. Nothing is sent to LogicMonitor. See [Context helpers](#context-helpers).
 - **Logging:** messages go to the browser console and any destinations you add. They reach LM Logs only if forwarding is enabled.
 
-Tip: to be certain a widget can never change portal data, use an API token whose role only has view permissions, and avoid calling `lm.client.request` with a non-`GET` verb.
+> [!TIP]
+> To be certain a widget can never change portal data, use an API token whose role only has view permissions, and avoid calling `lm.client.request` with a non-`GET` verb.
+<br/>
 
-### Configuration
+# API reference
 
-This section covers `lm.configure`, the `lm.version` and `lm.LMError` properties, and `lm.create`.
+Conventions used below:
 
+- Functions marked **async** return a promise; use `await` or `.then()`.
+- API failures throw an [`LMError`](#errors). Aborting with an `AbortSignal` throws a standard `AbortError` instead.
+- "Epoch seconds" are Unix timestamps in seconds, which is what LogicMonitor's API uses.
+- Examples assume they run inside an `async` function (such as the one passed to `lm.context.onReady`), and some reuse variables from earlier examples in the same section (for example `dds`, `instance` and `now`).
+- LogicMonitor's interface calls devices "resources", but the API and the SDK's function and field names still say "device" (`lm.getDevices`, `displayName`). This guide says "resource" in prose and "device" in names.
+- Functions marked **Read only** send only `GET` requests (or no request at all) and never create, change or delete anything in your LogicMonitor portal. See [Read-only and write-capable functions](#read-only-and-write-capable-functions).
+
+## Configuration
+
+_Settings that control how the SDK authenticates, connects to the API, retries failed requests and logs. Every setting has a default, so most widgets only need `lm.configure()` to supply credentials or a widget name._
+
+### Properties
+
+| Property | Description |
+| --- | --- |
+| `lm.version` | Returns the SDK version string, for example `"1.0.0"`. |
+| `lm.LMError` | The error class thrown by the SDK. See [Errors](#errors). |
+
+### Configuration Functions
 <details>
 <summary><strong><code>lm.configure(options)</code></strong></summary>
 
@@ -157,13 +184,6 @@ lm.configure({ widgetName: "Capacity Widget", logLevel: "debug", retry: { max: 4
 
 </details>
 
-#### Properties
-
-| Property | Description |
-| --- | --- |
-| `lm.version` | The SDK version string, for example `"1.0.0"`. |
-| `lm.LMError` | The error class thrown by the SDK. See [Errors](#errors). |
-
 <details>
 <summary><strong><code>lm.create(config)</code></strong></summary>
 
@@ -176,7 +196,9 @@ var alerts = await other.getAlerts({ maxItems: 10 });
 
 </details>
 
-### Authentication functions
+## Authentication Functions
+
+_Functions for supplying credentials and checking which authentication method is in use. See [Authentication](#authentication) above for how the methods are chosen._
 
 <details>
 <summary><strong><code>lm.auth.fromTokens(elementIds)</code></strong></summary>
@@ -238,7 +260,12 @@ var header = await lm.auth.signLMv1("GET", "/device/devices");
 
 </details>
 
-### Client
+## Client
+
+_`lm.client.request` is the low-level function that every other call to the LogicMonitor API goes through. It adds authentication, retries rate-limited and temporarily failing requests, and returns the parsed JSON._
+
+> [!TIP]
+> For common GET requests, it's recommended to use one of the many [shortcuts](#shortcuts), `lm.get`, `lm.getAll`, and/or the [Query Builder](#query-builder) since they're easier to use than `lm.client.request`.
 
 <details>
 <summary><strong><code>lm.client.request(opts)</code> (async)</strong></summary>
@@ -319,7 +346,7 @@ lm.info(result.items.length + " of " + result.total + " devices");
 
 </details>
 
-### Errors
+## Errors
 
 #### `lm.LMError`
 
@@ -343,11 +370,12 @@ try {
 }
 ```
 
-### Query builder
+## Query builder
 
-`lm.query(resource)` returns a chainable query builder for list endpoints. Builder methods return the same query so calls chain; the last method in the chain (`getItems()`, `first()` and so on) is the one that runs the query and sends the request.
+`lm.query(resource)` returns a chainable query builder for list endpoints. The last method in the chain (`getItems()`, `first()` and so on) is the one that runs the query and sends the request.
 
-**Read only:** the builder only sends `GET` requests.
+> [!NOTE]
+> **Read only:** the builder only sends `GET` requests.
 
 | Method | Type | Purpose |
 | --- | --- | --- |
@@ -613,7 +641,7 @@ controller.abort();    // pending rejects with an AbortError
 
 </details>
 
-### Shortcuts
+## Shortcuts
 
 Shortcuts are thin wrappers over the query builder for common requests. **All shortcuts are read only** (they send only `GET` requests), as is the whole query builder.
 
@@ -828,7 +856,7 @@ var data = await lm.getWidgetData(1234);
 
 </details>
 
-### Context helpers
+## Context helpers
 
 Useful helpers for capturing information about a widget itself and the dashboard it's running in.
 
@@ -1178,7 +1206,7 @@ if (title) title.style.fontSize = "xx-large";
 
 </details>
 
-### Logging
+## Logging
 
 
 Messages go to the browser console with a `[widgetName]` prefix, any custom destinations you register (called "transports"), and optionally LM Logs (see [LM Logs forwarding](#lm-logs-forwarding) below). Entries are redacted before they go anywhere: bearer tokens and LMv1 headers in messages are replaced, and metadata keys such as `token`, `secret`, `password`, `authorization`, `accessKey` and `apiKey` are masked.
