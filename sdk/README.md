@@ -2,6 +2,15 @@
 
 A single-file JavaScript library that helps simplify development of custom LogicMonitor dashboard widgets.
 
+Writing a custom widget usually means rewriting the same plumbing each time: authenticating to the REST API, paging through large result sets, retrying rate-limited requests, and finding the widget's own elements on the dashboard page. The SDK handles those for you.
+
+- It handles authentication to the LogicMonitor API with your own session, a bearer token or LMv1 credentials.
+- It offers one-line helpers and a chainable query builder for common GET requests such as devices, alerts, datasource instances, and graph data.
+- It includes helpers for the dashboard page, such as styling, resizing and the dashboard ID.
+- Logging goes to the browser console, with optional forwarding to LM Logs.
+
+You spend your time on what the widget shows, not on how it gets its data.
+
 ## Contents
 
 - [Installation](#installation)
