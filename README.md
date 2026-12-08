@@ -10,6 +10,7 @@
   	- [Customizing Better Map Widget](#customizing-better-map-widget)
   	- [Weather Options](#weather-options)
   	- [Showing Connections between Locations](#showing-connections-between-locations)
+	- [External Dependencies](#external-dependencies)
 - ### [Dynamic Dashboard List](#dynamic-dashboard-list)
 	- [Customizing Dynamic Dashboard List](#customizing-dynamic-dashboard-list)
 - ### [Section Header Widget](#section-header)
