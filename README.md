@@ -99,6 +99,7 @@ Behavior of the widget can be customized using the following optional dashboard 
 	- **`hurricanes`**: Plots active tropical cyclones worldwide using ArcGIS tracks and uncertainty cones. For Atlantic, eastern/central Pacific, and Guam-area western Pacific storms, current markers and info windows use equally recent or newer advisories from the National Weather Service API (NHC, Central Pacific Hurricane Center, and NWS Guam), including intermediate advisories and tropical cyclone updates. ArcGIS remains the fallback when no newer advisory is available. Current reports are checked on the normal weather refresh; the advisory list is cached for two minutes.
  	- **`wildfires`**: Displays active wildfires in the US and Australia. Clicking a wildfire displays additional info.
   	- **`us-poweroutages`** (or just "`outages`" for short): Color-codes US counties by current number of customers without power (darker colors = higher % of customers affected). Clicking a county displays more info.
+  	- **`lightning`** _(experimental)_: Plots lightning strikes in real time using data from [Blitzortung.org](https://www.blitzortung.org) websocket feed. Strikes fade over 5 minutes, only strikes in view are drawn (up to 500), and clicking a strike shows its details. The data is for non-commercial use and carries no guarantees.
   	- **`us-flooding`**: Plots blue dots for areas with active US flood alerts. Clicking a dot displays more details about the flooding.
 - **HideMapOptions**: If "`true`" then will hide the options bar by default. Default is "`false`".
 - **ShowMapSidebar**: If "`true`" then will show the sidebar by default. Default is "`false`".
@@ -172,6 +173,7 @@ Below is a domain list for external APIs used by Better Map Widget for various d
 - `api.allorigins.win` — CORS proxy fallback
 - `api.codetabs.com` — secondary CORS proxy fallback
 - `raw.githubusercontent.com` — county GeoJSON data
+- `*.blitzortung.org` (websocket, `wss://ws1.blitzortung.org/` and fallbacks) — live lightning strikes
 
 ---
 # Dynamic Dashboard List

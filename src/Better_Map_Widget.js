@@ -8,10 +8,14 @@
 // * Easy toggling of weather layers...
 // * Quick & easy filtering of what's displayed on the map...
 // ------------------------------------------------------------...
-var version = "3.90 CDN";
+var version = "3.91 CDN";
 var releaseNotes = `
 	<h2>Release Notes</h2>
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
+	<h3>Version 3.91</h3>
+	<ul>
+		<li>Added an experimental &quot;Lightning (live)&quot; overlay that plots lightning strikes in real time from the Blitzortung.org network. Strikes fade over 5 minutes and clicking one shows its details.</li>
+	</ul>
 	<h3>Version 3.90</h3>
 	<ul>
 		<li>Added a &quot;Configure defaults&quot; button to the options bar. It opens a dialog to choose the widget's default settings (the same options available as dashboard tokens), saved as your own preference for the widget and, optionally, to the dashboard's tokens for everyone when you have permission.</li>
@@ -959,6 +963,7 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 								<option value="none">None</option>
 								<option value="earthquakes" selected>Earthquakes (mag 6+, 7d)</option>
 								<option value="hurricanes">Hurricanes</option>
+								<option value="lightning">Lightning (live, experimental)</option>
 								<option value="us-flooding">US Flooding</option>
 								<option value="us-poweroutages">US Power Outages</option>
 								<option value="wildfires">Wildfires</option>
@@ -1024,7 +1029,7 @@ betterMapRoot.innerHTML = `<!-- Create our options bar above the map... -->
 
 // ------------------------------------------------------------
 // Values the toolbar dropdowns accept, used to validate whatever arrives from a dashboard token or a saved cookie...
-var __LMBMW_ALLOWED_OVERLAY_VALUES = ["none", "wildfires", "us-poweroutages", "earthquakes", "us-flooding", "hurricanes"];
+var __LMBMW_ALLOWED_OVERLAY_VALUES = ["none", "wildfires", "us-poweroutages", "earthquakes", "us-flooding", "hurricanes", "lightning"];
 var __LMBMW_ALLOWED_WEATHER_TYPES = ["radar", "nexrad-n0q-900913", "xweather", "openweather"];
 var __LMBMW_ALLOWED_SOURCE_TYPES = ["groups", "resources", "services", "instances"];
 var __LMBMW_STYLE_CHOICES = [["silverblue", "Silver Blue"], ["silver", "Silver"], ["standard", "Standard"], ["dark", "Dark"], ["aubergine", "Aubergine"], ["grey", "Grey"], ["satellite", "Satellite"], ["satellite-light", "Satellite (light)"]];
@@ -1081,7 +1086,7 @@ var __LMBMW_CONFIG_OPTIONS = [
 			delete o.weatherType;
 		}
 	},
-	{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } },
+	{ token: "MapOverlayOption", label: "Additional overlay (when weather is on)", type: "select", choices: [["none", "None"], ["earthquakes", "Earthquakes (mag 6+, 7d)"], ["hurricanes", "Hurricanes"], ["lightning", "Lightning (live, experimental)"], ["us-flooding", "US Flooding"], ["us-poweroutages", "US Power Outages"], ["wildfires", "Wildfires"]], cookieKey: "otherWeatherOverlays", kind: "string", readVar: function() { return additionalOverlayOption == "outages" ? "us-poweroutages" : String(additionalOverlayOption); } },
 	{ token: "MapDisplayProperties", label: "Properties to display (comma-delimited)", type: "text", cookieKey: "displayProps", kind: "string", readVar: function() { return String(displayProps); } },
 	{ token: "MapStyle", label: "Map style", type: "select", choices: __LMBMW_STYLE_CHOICES, cookieKey: "mapStyle", kind: "string", readVar: function() { return String(mapStyle).toLowerCase(); } },
 	{ token: "MapMarkerStyle", label: "Marker style", type: "select", choices: [["pins", "Pins"], ["circles", "Circles"]], cookieKey: "markerStyle", kind: "string", readVar: function() { return markerStyle === "circles" ? "circles" : "pins"; } },
@@ -2906,6 +2911,7 @@ function removeOverlayDataListeners() {
 
 // Function to clear all overlay data, listeners, and InfoWindows before loading a new overlay...
 function clearOverlayState() {
+	stopLightningOverlay();
 	map.data.forEach(function(feature) {
 		map.data.remove(feature);
 	});
@@ -3374,6 +3380,28 @@ var hurricaneSelectedStormId = null;
 var hurricaneRestoreInfoWindow = false;
 var hurricaneBaseFeatures = [];
 var hurricaneDataLoadGeneration = 0;
+
+// Live lightning overlay settings and state. Strikes stream from Blitzortung.org's unofficial public websocket feed...
+var LIGHTNING_HOSTS = ["ws1", "ws2", "ws3", "ws8"];
+var LIGHTNING_MAX_AGE_MS = 5 * 60 * 1000;
+var LIGHTNING_MAX_MARKERS = 500;
+var LIGHTNING_MAX_BUFFER = 5000;
+var LIGHTNING_RENDER_INTERVAL_MS = 10000;
+var LIGHTNING_GLOW_DURATION_MS = 60 * 1000;
+var LIGHTNING_FAILURES_BEFORE_UNAVAILABLE = 3;
+var lightningSocket = null;
+var lightningHostIndex = 0;
+var lightningReconnectTimer = null;
+var lightningReconnectAttempts = 0;
+var lightningConnectionGeneration = 0;
+var lightningRenderTimer = null;
+var lightningIdleListener = null;
+var lightningStatusElement = null;
+var lightningNextStrikeId = 0;
+var lightningInfoTimer = null;
+var lightningStrikes = [];
+var lightningMarkers = new Map();
+var lightningSubscribers = new Map();
 
 // Track map initialization state...
 var mapInitialized = false;
@@ -7119,6 +7147,301 @@ async function loadHurricanesFromArcgisApi() {
 	await Promise.all([arcgisUpdate, advisoryUpdate]);
 }
 
+// Function to decode one Blitzortung websocket frame, which is an LZW-style compressed JSON string...
+function decodeBlitzortungFrame(frame) {
+	if (typeof frame !== "string" || !frame.length) return "";
+	const dictionary = {};
+	let currentChar = frame.charAt(0);
+	let previousEntry = currentChar;
+	const output = [currentChar];
+	let nextCode = 256;
+	for (let index = 1; index < frame.length; index++) {
+		const code = frame.charCodeAt(index);
+		let entry;
+		if (code < 256) {
+			entry = frame.charAt(index);
+		} else {
+			entry = dictionary[code] ? dictionary[code] : previousEntry + currentChar;
+		}
+
+		output.push(entry);
+		currentChar = entry.charAt(0);
+		dictionary[nextCode] = previousEntry + currentChar;
+		nextCode++;
+		previousEntry = entry;
+	}
+
+	return output.join("");
+}
+
+// Function to update the lightning status chip, which also carries the Blitzortung attribution...
+function setLightningStatus(status) {
+	if (!lightningStatusElement) return;
+	const labels = { connecting: "Connecting...", live: "Live", reconnecting: "Reconnecting...", unavailable: "Unavailable" };
+	const colors = { connecting: "#b36b00", live: "#1a7f37", reconnecting: "#b36b00", unavailable: "#c62828" };
+	const label = labels[status] || status;
+	const strikeCount = lightningMarkers.size;
+	const countText = status === "live" ? ` - ${strikeCount} strike${strikeCount === 1 ? "" : "s"} shown` : "";
+	lightningStatusElement.innerHTML = `Lightning: <b style="color:${colors[status] || "#333"};">${label}</b>${countText}<br><span style="font-size:10px;color:#555;">Data: Blitzortung.org (non-commercial, experimental)</span>`;
+	lightningStatusElement.dataset.status = status;
+}
+
+// Function to create the lightning status chip and add it to the map controls...
+function createLightningStatusElement() {
+	if (lightningStatusElement) return;
+	lightningStatusElement = document.createElement("div");
+	lightningStatusElement.style.cssText = "background:rgba(255,255,255,0.88);color:#222;font:11px/1.3 Roboto,Arial,sans-serif;padding:4px 8px;margin:0 0 6px 6px;border-radius:3px;box-shadow:0 1px 3px rgba(0,0,0,0.3);pointer-events:none;";
+	map.controls[google.maps.ControlPosition.LEFT_BOTTOM].push(lightningStatusElement);
+}
+
+// Function to remove the lightning status chip from the map controls...
+function removeLightningStatusElement() {
+	if (!lightningStatusElement) return;
+	try {
+		const controls = map.controls[google.maps.ControlPosition.LEFT_BOTTOM];
+		const controlIndex = controls.getArray().indexOf(lightningStatusElement);
+		if (controlIndex > -1) controls.removeAt(controlIndex);
+	} catch (error) {}
+	lightningStatusElement = null;
+}
+
+// Function to close the lightning websocket and cancel any pending reconnect...
+// Bumping the generation makes callbacks from the old socket ignore themselves...
+function closeLightningSocket() {
+	lightningConnectionGeneration++;
+	clearTimeout(lightningReconnectTimer);
+	lightningReconnectTimer = null;
+	lightningReconnectAttempts = 0;
+	if (lightningSocket) {
+		try { lightningSocket.close(); } catch (error) {}
+		lightningSocket = null;
+	}
+}
+
+// Function to schedule a reconnect with backoff, rotating to the next Blitzortung host...
+function scheduleLightningReconnect(generation) {
+	if (generation !== lightningConnectionGeneration || !lightningSubscribers.size) return;
+	lightningSocket = null;
+	lightningReconnectAttempts++;
+	lightningHostIndex = (lightningHostIndex + 1) % LIGHTNING_HOSTS.length;
+	setLightningStatus(lightningReconnectAttempts >= LIGHTNING_FAILURES_BEFORE_UNAVAILABLE ? "unavailable" : "reconnecting");
+	const delay = Math.min(60000, 2000 * Math.pow(2, Math.min(lightningReconnectAttempts, 5)));
+	clearTimeout(lightningReconnectTimer);
+	lightningReconnectTimer = setTimeout(function() {
+		if (generation === lightningConnectionGeneration && lightningSubscribers.size) {
+			openLightningSocket(lightningReconnectAttempts);
+		}
+	}, delay);
+}
+
+// Function to handle one websocket frame by decoding it and handing the strike to every subscriber...
+function handleLightningFrame(frame) {
+	let strike;
+	try {
+		const data = JSON.parse(decodeBlitzortungFrame(frame));
+		const lat = Number(data.lat);
+		const lng = Number(data.lon);
+		const timeMs = Math.round(Number(data.time) / 1e6);
+		if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(timeMs)) return;
+		strike = { lat, lng, timeMs, polarity: Number(data.pol) || 0 };
+	} catch (error) {
+		return;
+	}
+
+	if (Date.now() - strike.timeMs > LIGHTNING_MAX_AGE_MS) return;
+	lightningSubscribers.forEach(function(onStrike) {
+		try { onStrike(strike); } catch (error) { console.error(`Map ${widgetID}: Lightning subscriber failed:`, error); }
+	});
+}
+
+// Function to open the lightning websocket (the retryCount only matters for log output)...
+function openLightningSocket(retryCount) {
+	closeLightningSocketKeepingAttempts();
+	const generation = lightningConnectionGeneration;
+	if (typeof WebSocket === "undefined") {
+		setLightningStatus("unavailable");
+		return;
+	}
+
+	const url = `wss://${LIGHTNING_HOSTS[lightningHostIndex % LIGHTNING_HOSTS.length]}.blitzortung.org/`;
+	let socket;
+	try {
+		socket = new WebSocket(url);
+	} catch (error) {
+		console.error(`Map ${widgetID}: Could not open lightning stream ${url}:`, error);
+		scheduleLightningReconnect(generation);
+		return;
+	}
+
+	lightningSocket = socket;
+	socket.onopen = function() {
+		if (generation !== lightningConnectionGeneration) return;
+		lightningReconnectAttempts = 0;
+		socket.send(JSON.stringify({ a: 111 }));
+		setLightningStatus("live");
+		console.debug(`Map ${widgetID}: Lightning stream connected to ${url}${retryCount ? ` after ${retryCount} retries` : ""}`);
+	};
+
+	socket.onmessage = function(event) {
+		if (generation !== lightningConnectionGeneration) return;
+		handleLightningFrame(event.data);
+	};
+
+	// An error is always followed by a close event, so the reconnect is handled there...
+	socket.onerror = function() {
+		if (generation !== lightningConnectionGeneration) return;
+		console.debug(`Map ${widgetID}: Lightning stream error on ${url}`);
+	};
+
+	socket.onclose = function() {
+		scheduleLightningReconnect(generation);
+	};
+}
+
+// Function to reset the socket and generation without forgetting how many connection attempts have failed...
+function closeLightningSocketKeepingAttempts() {
+	const attempts = lightningReconnectAttempts;
+	closeLightningSocket();
+	lightningReconnectAttempts = attempts;
+}
+
+// Hub that hands strikes to subscribers. Today each widget owns its own socket, but keeping the socket behind subscribe/unsubscribe lets a later version share one connection across widgets...
+var lightningHub = {
+	subscribe: function(subscriberId, onStrike) {
+		lightningSubscribers.set(subscriberId, onStrike);
+		if (lightningSubscribers.size === 1) openLightningSocket(0);
+	},
+	unsubscribe: function(subscriberId) {
+		lightningSubscribers.delete(subscriberId);
+		if (!lightningSubscribers.size) closeLightningSocket();
+	}
+};
+
+// Function to apply the fade to a strike marker based on its age...
+// The bolt shifts from yellow to gray as it ages and only its first minute carries a glow. Opacity falls to 30% by 80% of its life (minute 4 of 5), then on to fully transparent at the end...
+function styleLightningMarker(content, ageMs) {
+	const ageFraction = Math.min(1, Math.max(0, ageMs / LIGHTNING_MAX_AGE_MS));
+	const fromColor = [255, 230, 0];
+	const toColor = [136, 136, 136];
+	const color = fromColor.map((channel, index) => Math.round(channel + (toColor[index] - channel) * ageFraction));
+	const glow = Math.max(0, 1 - ageMs / LIGHTNING_GLOW_DURATION_MS);
+	const bolt = content.querySelector("path");
+	if (bolt) bolt.setAttribute("fill", `rgb(${color[0]},${color[1]},${color[2]})`);
+	content.style.opacity = String(ageFraction < 0.8 ? 1 - 0.7 * (ageFraction / 0.8) : 0.3 * (1 - (ageFraction - 0.8) / 0.2));
+	content.style.filter = glow > 0.05 ? `drop-shadow(0 0 ${(7 * glow).toFixed(1)}px rgba(255,230,0,${glow.toFixed(2)}))` : "none";
+}
+
+// Function to format a strike's age as text...
+function formatLightningAge(ageMs) {
+	const seconds = Math.max(0, Math.round(ageMs / 1000));
+	if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"} ago`;
+	const remainder = seconds % 60;
+	return `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder} minutes ago`;
+}
+
+// Function to stop the timer that keeps an open strike's age current...
+function stopLightningInfoTimer() {
+	clearInterval(lightningInfoTimer);
+	lightningInfoTimer = null;
+}
+
+// Function to open the info window for a lightning strike, refreshing its age every second while it stays open...
+function openLightningStrikeInfo(strike) {
+	closeAllInfoWindows();
+	stopLightningInfoTimer();
+	const infoWindow = overlayInfoWindow;
+	infoWindow.setContent(`<div style="padding:6px 8px;min-width:170px;"><b>Lightning strike</b><br><span data-lightning-age>${formatLightningAge(Date.now() - strike.timeMs)}</span><br>${new Date(strike.timeMs).toLocaleString()}</div>`);
+	infoWindow.setPosition({ lat: strike.lat, lng: strike.lng });
+	infoWindow.open(map);
+	lightningInfoTimer = setInterval(function() {
+		if (infoWindow !== overlayInfoWindow || !infoWindow.isOpen) {
+			stopLightningInfoTimer();
+			return;
+		}
+
+		const ageElement = infoWindow.div && infoWindow.div.querySelector("[data-lightning-age]");
+		if (ageElement) ageElement.textContent = formatLightningAge(Date.now() - strike.timeMs);
+	}, 1000);
+}
+
+// Function to plot a strike as a marker if there is room for it...
+function plotLightningStrike(strike) {
+	const content = document.createElement("div");
+	content.style.cssText = "width:14px;height:19px;cursor:pointer;";
+	content.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32" width="14" height="19" style="display:block;overflow:visible;"><path d="M14 0 L2 18 H10 L8 32 L22 12 H13 Z" stroke="rgba(0,0,0,0.3)" stroke-width="0.75" stroke-linejoin="round"/></svg>';
+	styleLightningMarker(content, Date.now() - strike.timeMs);
+	const marker = new google.maps.marker.AdvancedMarkerElement({ map, position: { lat: strike.lat, lng: strike.lng }, content, anchorLeft: "-50%", anchorTop: "-50%", gmpClickable: true, zIndex: 900 });
+	marker.addEventListener("gmp-click", function() { openLightningStrikeInfo(strike); });
+	lightningMarkers.set(strike.id, { marker, strike });
+}
+
+// Function to sync the strike markers with the buffer, the current viewport, and each strike's age...
+function renderLightningStrikes() {
+	if (!map || !lightningSubscribers.has(widgetID)) return;
+	const now = Date.now();
+	const bounds = map.getBounds();
+	const isVisible = strike => !bounds || bounds.contains({ lat: strike.lat, lng: strike.lng });
+	lightningStrikes = lightningStrikes.filter(strike => now - strike.timeMs <= LIGHTNING_MAX_AGE_MS);
+	lightningMarkers.forEach(function(entry, strikeId) {
+		if (now - entry.strike.timeMs > LIGHTNING_MAX_AGE_MS || !isVisible(entry.strike)) {
+			entry.marker.map = null;
+			lightningMarkers.delete(strikeId);
+		}
+	});
+
+	for (let index = lightningStrikes.length - 1; index >= 0 && lightningMarkers.size < LIGHTNING_MAX_MARKERS; index--) {
+		const strike = lightningStrikes[index];
+		if (!lightningMarkers.has(strike.id) && isVisible(strike)) plotLightningStrike(strike);
+	}
+
+	lightningMarkers.forEach(function(entry) {
+		styleLightningMarker(entry.marker.content, now - entry.strike.timeMs);
+	});
+
+	if (lightningStatusElement && lightningStatusElement.dataset.status === "live") setLightningStatus("live");
+}
+
+// Function to add a newly received strike to the buffer and plot it right away when it is in view...
+function addLightningStrike(strike) {
+	strike.id = ++lightningNextStrikeId;
+	lightningStrikes.push(strike);
+	if (lightningStrikes.length > LIGHTNING_MAX_BUFFER) lightningStrikes.splice(0, lightningStrikes.length - LIGHTNING_MAX_BUFFER);
+	const bounds = map && map.getBounds();
+	if (lightningMarkers.size < LIGHTNING_MAX_MARKERS && (!bounds || bounds.contains({ lat: strike.lat, lng: strike.lng }))) {
+		plotLightningStrike(strike);
+	}
+}
+
+// Function to start the live lightning overlay, doing nothing when it is already running...
+function startLightningOverlay() {
+	if (lightningSubscribers.has(widgetID)) return;
+	lightningStrikes = [];
+	createLightningStatusElement();
+	setLightningStatus("connecting");
+	lightningIdleListener = map.addListener("idle", renderLightningStrikes);
+	lightningRenderTimer = setInterval(renderLightningStrikes, LIGHTNING_RENDER_INTERVAL_MS);
+	lightningHub.subscribe(widgetID, addLightningStrike);
+}
+
+// Function to stop the live lightning overlay and remove everything it drew, safe to call when it is not running...
+function stopLightningOverlay() {
+	stopLightningInfoTimer();
+	if (lightningSubscribers.has(widgetID)) lightningHub.unsubscribe(widgetID);
+	clearInterval(lightningRenderTimer);
+	lightningRenderTimer = null;
+	if (lightningIdleListener) {
+		google.maps.event.removeListener(lightningIdleListener);
+		lightningIdleListener = null;
+	}
+
+	lightningMarkers.forEach(function(entry) {
+		try { entry.marker.map = null; } catch (error) {}
+	});
+	lightningMarkers.clear();
+	lightningStrikes = [];
+	removeLightningStatusElement();
+}
+
 // Orchestrates the selected weather and optional map overlays...
 async function addWeatherLayer() {
 	console.debug(`Map ${widgetID}: addWeatherLayer() checked=${_dom.weather.checked} weatherType=${_dom.weatherType.value} optionalOverlay=${_dom.otherWeatherOverlays.value}`);
@@ -7171,8 +7494,18 @@ async function addWeatherLayer() {
 			console.error(`Map ${widgetID}: Error adding weather layer:`, error);
 		}
 
+		// Make sure the live lightning stream is stopped whenever a different overlay is selected...
+		if (optionalMapType != "lightning") stopLightningOverlay();
+
+		// Look to see if we should add live lightning into the map. The weather refresh timer calls this again, so an already running stream is left alone...
+		if (optionalMapType == "lightning") {
+			if (!lightningSubscribers.has(widgetID)) {
+				clearOverlayState();
+				startLightningOverlay();
+			}
+
 		// Look to see if we should add hurricanes into the map...
-		if (optionalMapType == "hurricanes") {
+		} else if (optionalMapType == "hurricanes") {
 			try {
 				await loadHurricanesFromArcgisApi();
 			} catch (error) {
