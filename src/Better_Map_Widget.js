@@ -14,7 +14,7 @@ var releaseNotes = `
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
 	<h3>Version 3.91</h3>
 	<ul>
-		<li>Added an experimental &quot;Lightning (live)&quot; overlay that plots lightning strikes in real time from the Blitzortung.org network. Strikes fade over 5 minutes and clicking one shows its details.</li>
+		<li>Added an experimental &quot;Lightning (live)&quot; overlay that plots lightning strikes in real time from the Blitzortung.org network. Strikes fade over 5 minutes and clicking one shows how long ago it happened (updating live), when, and the nearest town.</li>
 	</ul>
 	<h3>Version 3.90</h3>
 	<ul>
@@ -3399,6 +3399,7 @@ var lightningIdleListener = null;
 var lightningStatusElement = null;
 var lightningNextStrikeId = 0;
 var lightningInfoTimer = null;
+var lightningPlaceCache = new Map();
 var lightningStrikes = [];
 var lightningMarkers = new Map();
 var lightningSubscribers = new Map();
@@ -7317,50 +7318,157 @@ var lightningHub = {
 	}
 };
 
+// Function to blend a strike's color from yellow toward gray based on how much of its life has passed...
+function getLightningStrikeColor(ageFraction) {
+	const fromColor = [255, 230, 0];
+	const toColor = [136, 136, 136];
+	const color = fromColor.map((channel, index) => Math.round(channel + (toColor[index] - channel) * ageFraction));
+	return `rgb(${color[0]},${color[1]},${color[2]})`;
+}
+
 // Function to apply the fade to a strike marker based on its age...
 // The bolt shifts from yellow to gray as it ages and only its first minute carries a glow. Opacity falls to 30% by 80% of its life (minute 4 of 5), then on to fully transparent at the end...
 function styleLightningMarker(content, ageMs) {
 	const ageFraction = Math.min(1, Math.max(0, ageMs / LIGHTNING_MAX_AGE_MS));
-	const fromColor = [255, 230, 0];
-	const toColor = [136, 136, 136];
-	const color = fromColor.map((channel, index) => Math.round(channel + (toColor[index] - channel) * ageFraction));
 	const glow = Math.max(0, 1 - ageMs / LIGHTNING_GLOW_DURATION_MS);
 	const bolt = content.querySelector("path");
-	if (bolt) bolt.setAttribute("fill", `rgb(${color[0]},${color[1]},${color[2]})`);
+	if (bolt) bolt.setAttribute("fill", getLightningStrikeColor(ageFraction));
 	content.style.opacity = String(ageFraction < 0.8 ? 1 - 0.7 * (ageFraction / 0.8) : 0.3 * (1 - (ageFraction - 0.8) / 0.2));
 	content.style.filter = glow > 0.05 ? `drop-shadow(0 0 ${(7 * glow).toFixed(1)}px rgba(255,230,0,${glow.toFixed(2)}))` : "none";
 }
 
-// Function to format a strike's age as text...
-function formatLightningAge(ageMs) {
+// Function to split a strike's age into the figure shown large in the popup and the words that follow it...
+function getLightningAgeParts(ageMs) {
 	const seconds = Math.max(0, Math.round(ageMs / 1000));
-	if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"} ago`;
+	if (seconds < 60) return { value: String(seconds), unit: seconds === 1 ? "second ago" : "seconds ago" };
 	const remainder = seconds % 60;
-	return `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder} minutes ago`;
+	return { value: `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder}`, unit: "minutes ago" };
 }
 
-// Function to stop the timer that keeps an open strike's age current...
+// Function to format when a strike happened, showing just the time when it was today...
+function formatLightningTime(timeMs) {
+	const date = new Date(timeMs);
+	return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
+}
+
+// Function to turn reverse-geocode results into a short place description such as "Near Tampa, FL"...
+// Returns an empty string when the results name nothing useful, such as a strike over open water...
+function describeLightningPlace(results) {
+	const components = {};
+	(results || []).slice(0, 5).forEach(function(result) {
+		(result.address_components || []).forEach(function(component) {
+			component.types.forEach(function(type) {
+				if (!components[type]) components[type] = component;
+			});
+		});
+	});
+
+	const town = components.locality || components.postal_town || components.sublocality || components.administrative_area_level_3 || components.administrative_area_level_2;
+	const region = components.administrative_area_level_1;
+	const country = components.country;
+	const parts = [];
+	if (town) parts.push(town.long_name);
+	if (region && (!town || region.long_name !== town.long_name)) parts.push(region.short_name);
+	if (country && country.short_name !== "US") parts.push(country.long_name);
+	if (!parts.length) return "";
+	return (town ? "Near " : "In ") + parts.join(", ");
+}
+
+// Function to look up the place nearest a strike, sharing results between strikes about a kilometer apart...
+// Lookups go through the same rate-limited queue as address geocoding, and the callback receives an empty string when nothing is found...
+function lookupLightningPlace(strike, callback) {
+	const key = `${strike.lat.toFixed(2)},${strike.lng.toFixed(2)}`;
+	const cached = lightningPlaceCache.get(key);
+	if (cached && cached.done) {
+		callback(cached.text);
+		return;
+	}
+
+	if (cached) {
+		cached.waiters.push(callback);
+		return;
+	}
+
+	if (lightningPlaceCache.size >= 200) lightningPlaceCache.delete(lightningPlaceCache.keys().next().value);
+	const entry = { done: false, text: "", waiters: [callback] };
+	lightningPlaceCache.set(key, entry);
+	enqueueGeocode(new google.maps.Geocoder(), { location: { lat: strike.lat, lng: strike.lng } }, function(results, status) {
+		entry.done = true;
+		entry.text = status === "OK" ? describeLightningPlace(results) : "";
+		if (status !== "OK" && status !== "ZERO_RESULTS") lightningPlaceCache.delete(key);
+		entry.waiters.splice(0).forEach(function(waiter) {
+			try { waiter(entry.text); } catch (error) {}
+		});
+	});
+}
+
+// Function to stop the timer that keeps an open strike's popup current...
 function stopLightningInfoTimer() {
 	clearInterval(lightningInfoTimer);
 	lightningInfoTimer = null;
 }
 
-// Function to open the info window for a lightning strike, refreshing its age every second while it stays open...
+// Function to refresh the live parts of a strike popup: the age, the bolt color, and the place name once it arrives...
+// Once a strike is older than the map keeps it, the popup says it has faded instead of counting up forever...
+function updateLightningStrikeInfo(infoWindow, strike, popupState) {
+	const root = infoWindow.div;
+	if (!root) return;
+	const ageMs = Date.now() - strike.timeMs;
+	const expired = ageMs >= LIGHTNING_MAX_AGE_MS;
+	const ageFraction = Math.min(1, Math.max(0, ageMs / LIGHTNING_MAX_AGE_MS));
+	const ageParts = expired ? { value: "Faded", unit: "no longer shown on the map" } : getLightningAgeParts(ageMs);
+	const valueElement = root.querySelector("[data-lightning-age]");
+	const unitElement = root.querySelector("[data-lightning-unit]");
+	const boltElement = root.querySelector("[data-lightning-bolt]");
+	const placeElement = root.querySelector("[data-lightning-place]");
+	if (valueElement) valueElement.textContent = ageParts.value;
+	if (unitElement) unitElement.textContent = ageParts.unit;
+	if (boltElement) boltElement.setAttribute("fill", getLightningStrikeColor(ageFraction));
+	if (placeElement && popupState.placeResolved && !popupState.placeApplied) {
+		popupState.placeApplied = true;
+		if (popupState.placeText) {
+			placeElement.textContent = popupState.placeText;
+		} else {
+			placeElement.style.display = "none";
+		}
+	}
+}
+
+// Function to open the info window for a lightning strike, keeping its age current every second while it stays open...
 function openLightningStrikeInfo(strike) {
 	closeAllInfoWindows();
 	stopLightningInfoTimer();
 	const infoWindow = overlayInfoWindow;
-	infoWindow.setContent(`<div style="padding:6px 8px;min-width:170px;"><b>Lightning strike</b><br><span data-lightning-age>${formatLightningAge(Date.now() - strike.timeMs)}</span><br>${new Date(strike.timeMs).toLocaleString()}</div>`);
+	const popupState = { placeResolved: false, placeApplied: false, placeText: "" };
+	const ageParts = getLightningAgeParts(Date.now() - strike.timeMs);
+	const boltIcon = `<svg viewBox="0 0 24 32" width="12" height="16" style="flex-shrink:0;"><path data-lightning-bolt d="M14 0 L2 18 H10 L8 32 L22 12 H13 Z" fill="${getLightningStrikeColor(Math.min(1, (Date.now() - strike.timeMs) / LIGHTNING_MAX_AGE_MS))}" stroke="rgba(0,0,0,0.3)" stroke-width="0.75" stroke-linejoin="round"/></svg>`;
+	infoWindow.setContent(
+		`<div class="lightning-popup">` +
+			`<div class="info-popup-title">${boltIcon}<span>Lightning strike</span></div>` +
+			`<div class="info-popup-highlight">` +
+				`<div class="info-popup-highlight-value" data-lightning-age>${ageParts.value}</div>` +
+				`<div class="info-popup-highlight-unit" data-lightning-unit>${ageParts.unit}</div>` +
+			`</div>` +
+			`<div class="lightning-popup-time">${formatLightningTime(strike.timeMs)}</div>` +
+			`<div class="lightning-popup-place" data-lightning-place>Finding location...</div>` +
+		`</div>`
+	);
 	infoWindow.setPosition({ lat: strike.lat, lng: strike.lng });
 	infoWindow.open(map);
+	lookupLightningPlace(strike, function(placeText) {
+		popupState.placeText = placeText;
+		popupState.placeResolved = true;
+		if (infoWindow === overlayInfoWindow && infoWindow.isOpen) updateLightningStrikeInfo(infoWindow, strike, popupState);
+	});
+
+	updateLightningStrikeInfo(infoWindow, strike, popupState);
 	lightningInfoTimer = setInterval(function() {
 		if (infoWindow !== overlayInfoWindow || !infoWindow.isOpen) {
 			stopLightningInfoTimer();
 			return;
 		}
 
-		const ageElement = infoWindow.div && infoWindow.div.querySelector("[data-lightning-age]");
-		if (ageElement) ageElement.textContent = formatLightningAge(Date.now() - strike.timeMs);
+		updateLightningStrikeInfo(infoWindow, strike, popupState);
 	}, 1000);
 }
 
