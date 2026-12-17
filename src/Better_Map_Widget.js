@@ -8,10 +8,15 @@
 // * Easy toggling of weather layers...
 // * Quick & easy filtering of what's displayed on the map...
 // ------------------------------------------------------------...
-var version = "3.91 CDN";
+var version = "3.92 CDN";
 var releaseNotes = `
 	<h2>Release Notes</h2>
 	<p>Latest releases can be found at <a href="https://github.com/logicmonitor/custom_widgets" target="_blank">https://github.com/logicmonitor/custom_widgets</a></p>
+	<h3>Version 3.92</h3>
+	<ul>
+		<li>Resource popups now show the resource's link under its address when the resource has one set.</li>
+		<li>Display property values that are URLs are now shown as clickable links in marker popups and the sidebar.</li>
+	</ul>
 	<h3>Version 3.91</h3>
 	<ul>
 		<li>Added an experimental &quot;Lightning (live)&quot; overlay that plots lightning strikes in real time from the Blitzortung.org network. Strikes fade over 5 minutes and clicking one shows how long ago it happened (updating live), when, and the nearest town.</li>
@@ -4720,6 +4725,7 @@ async function refreshGroupData(timedRefresh = false, respectAutoZoom = false) {
 	let resourcePath = "/device/groups";
 	if (mapSourceType != "groups") {
 		resourcePath = "/device/devices";
+		fieldList = fieldList + ",link";
 		deviceFilter = ",deviceType:0|4|18|19";
 		if (mapSourceType == "services") {
 			deviceFilter = ",deviceType:6";
@@ -5160,7 +5166,7 @@ async function refreshGroupData(timedRefresh = false, respectAutoZoom = false) {
 						propList.forEach(thisProp => {
 							const found = findItemProperty(thisItem, thisProp.trim());
 							if (found) {
-								customContent = `${customContent}<div class="customItem"><span class="customItemName">${escapeHtml(found.name)}</span>: ${escapeHtml(found.value)}</div>`;
+								customContent = `${customContent}<div class="customItem"><span class="customItemName">${escapeHtml(found.name)}</span>: ${displayValueHtml(found.value)}</div>`;
 							}
 						});
 						if (customContent != "") {
@@ -5253,6 +5259,13 @@ async function refreshGroupData(timedRefresh = false, respectAutoZoom = false) {
 						// If the group doesn't have a description then fallback to showing the address...
 						if (groupDescription == "") {
 							groupDescription = "Host:" + escapeHtml(thisItem.name) + "<br/>Address: " + escapeHtml(cachedAddresses[groupID].address);
+						}
+
+						// Show the resource's link when one is set, defaulting to https so bare hostnames work and other schemes cannot run script...
+						const resourceLink = String(thisItem.link || "").trim();
+						if (resourceLink != "") {
+							const resourceLinkUrl = /^https?:\/\//i.test(resourceLink) ? resourceLink : "https://" + resourceLink;
+							groupDescription = groupDescription + "<br/>Link: <a href=\"" + escapeHtml(resourceLinkUrl) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + escapeHtml(resourceLink) + "</a>";
 						}
 
 						content.innerHTML = `
@@ -5724,6 +5737,16 @@ function escapeHtml(str) {
 		.replace(/'/g, '&#39;');
 }
 
+// Function to render a display-property value, turning a bare http(s) URL into a link that opens in a new tab...
+function displayValueHtml(value) {
+	var text = String(value == null ? "" : value).trim();
+	if (/^https?:\/\/\S+$/i.test(text)) {
+		return '\x3ca href="' + escapeHtml(text) + '" target="_blank" rel="noopener noreferrer"\x3e' + escapeHtml(text) + '\x3c/a\x3e';
+	}
+
+	return escapeHtml(value);
+}
+
 // Function to build the display-property rows shown under a sidebar item's name...
 // The builders below assemble their markup by string concatenation with escaped angle brackets because LogicMonitor's widget sanitizer breaks nested template literals and ternary HTML fragments...
 function buildSidebarPropsHtml(props) {
@@ -5737,7 +5760,7 @@ function buildSidebarPropsHtml(props) {
 		}
 
 		return '\x3cdiv class="sidebar-item-prop" title="' + name + ': ' + value + '"\x3e' +
-			'\x3cspan class="sidebar-item-prop-label"\x3e' + name + ':\x3c/span\x3e ' + value +
+			'\x3cspan class="sidebar-item-prop-label"\x3e' + name + ':\x3c/span\x3e ' + displayValueHtml(p.value) +
 			'\x3c/div\x3e';
 	}).join("");
 	return '\x3cdiv class="sidebar-item-props"\x3e' + inner + '\x3c/div\x3e';
@@ -5953,6 +5976,8 @@ function populateSidebar() {
 				return;
 			}
 
+			// Let links inside a row open on their own without panning to the marker...
+			if (e.target.closest("a")) return;
 			const row = e.target.closest(".sidebar-item");
 			if (!row) return;
 			const deviceId = row.dataset.deviceId;
