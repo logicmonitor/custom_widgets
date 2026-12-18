@@ -7,8 +7,8 @@
  *   var graph = await lm.getGraphData(deviceId, ddsId, instanceId, graphId, { start: start, end: end });
  *   await lm.charts.timeChart("chart", lm.charts.fromGraphData(graph));
  *
- * Charts are drawn with the portal's own licensed Highcharts (window.parent._HighCharts on a dashboard) when it can
- * be reached. Otherwise Apache ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned
+ * Charts are drawn with the portal's own licensed Highcharts (window.parent._Highcharts on a dashboard) when it can
+ * be reached and has the series types a chart needs. Otherwise Apache ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned
  * jsDelivr URL. The add-on never downloads Highcharts.
  */
 (function (root) {
@@ -586,24 +586,53 @@
 		});
 	}
 
+	// LogicMonitor's dashboard page exposes its build as window._Highcharts; the other names are accepted as well...
+	var HIGHCHARTS_GLOBALS = ['_Highcharts', '_HighCharts', 'Highcharts'];
+
 	/**
-	 * Finds the portal's Highcharts: window.parent._HighCharts, then window._HighCharts, then window.Highcharts.
+	 * Finds the portal's Highcharts: the parent (dashboard) window first, then the widget's own window, checking
+	 * _Highcharts, _HighCharts and Highcharts in each.
 	 *
 	 * @param {object} w - Widget window.
 	 * @returns {object|null} Highcharts namespace with chart(), or null.
 	 */
 	function findHighcharts(w) {
-		var candidates = [];
+		var windows = [];
 		try {
-			if (w && w.parent && w.parent !== w) candidates.push(w.parent._HighCharts);
+			if (w && w.parent && w.parent !== w) windows.push(w.parent);
 		} catch (e) {
 			/* cross-origin parent... */
 		}
-		if (w) candidates.push(w._HighCharts, w.Highcharts);
-		for (var i = 0; i < candidates.length; i++) {
-			if (candidates[i] && typeof candidates[i].chart === 'function') return candidates[i];
+		if (w) windows.push(w);
+		for (var i = 0; i < windows.length; i++) {
+			for (var j = 0; j < HIGHCHARTS_GLOBALS.length; j++) {
+				var H;
+				try {
+					H = windows[i][HIGHCHARTS_GLOBALS[j]];
+				} catch (e) {
+					H = null;
+				}
+				if (H && typeof H.chart === 'function') return H;
+			}
 		}
 		return null;
+	}
+
+	/**
+	 * Lists series types a Highcharts config uses that this Highcharts build doesn't have (for example "area" in a
+	 * Highmaps build without it). Returns an empty list when the build doesn't expose its series registry.
+	 *
+	 * @param {object} H - Highcharts namespace.
+	 * @param {object} config - Highcharts config.
+	 * @returns {Array<string>} Missing series types.
+	 */
+	function missingSeriesTypes(H, config) {
+		var types = H.seriesTypes || (H.SeriesRegistry && H.SeriesRegistry.seriesTypes);
+		if (!types) return [];
+		var fallbackType = (config.chart && config.chart.type) || 'line';
+		return (config.series || []).map(function (s) { return s.type || fallbackType; }).filter(function (t, i, all) {
+			return all.indexOf(t) === i && !types[t];
+		});
 	}
 
 	// ------------------------------------------------------------
@@ -682,7 +711,7 @@
 		};
 
 		/**
-		 * Returns the portal's Highcharts (window.parent._HighCharts, window._HighCharts or window.Highcharts), or null.
+		 * Returns the portal's Highcharts (window.parent._Highcharts on a dashboard), or null.
 		 *
 		 * @returns {object|null} Highcharts namespace.
 		 */
@@ -690,19 +719,15 @@
 			return findHighcharts(win());
 		};
 
-		function resolveEngine(kind, o) {
-			var mode = checkEngine(o.engine || cfg.engine || 'auto');
-			if (mode === 'echarts') return { engine: 'echarts' };
-			var H = charts.highcharts();
-			var missing = !H ? 'Highcharts is not available (no window.parent._HighCharts; is the widget on a dashboard?)' :
-				(kind === 'network' && !(H.seriesTypes && H.seriesTypes.networkgraph) ? 'This Highcharts has no networkgraph module' : '');
-			if (!missing) return { engine: 'highcharts', H: H };
-			if (mode === 'highcharts') throw fail(missing + '.');
-			if (!fallbackLogged[kind]) {
-				fallbackLogged[kind] = true;
-				lm.debug(missing + '; drawing ' + kind + ' charts with ECharts.');
-			}
-			return { engine: 'echarts' };
+		function highchartsName(H) {
+			return (H.product || 'Highcharts') + ' ' + (H.version || '');
+		}
+
+		// Returns why Highcharts can't draw this config, or '' when it can...
+		function highchartsProblem(H, config) {
+			if (!H) return 'Highcharts is not available (no window.parent._Highcharts; is the widget on a dashboard?)';
+			var missing = missingSeriesTypes(H, config);
+			return missing.length ? highchartsName(H) + ' has no ' + missing.join(', ') + ' series type' : '';
 		}
 
 		function loadScript(w, src) {
@@ -810,16 +835,31 @@
 		async function render(kind, container, data, opts) {
 			var o = opts || {};
 			var el = resolveContainer(container);
-			var choice = resolveEngine(kind, o);
-			if (choice.engine === 'highcharts') {
+			var mode = checkEngine(o.engine || cfg.engine || 'auto');
+			if (mode !== 'echarts') {
+				var H = charts.highcharts();
 				var buildConfig = builders[kind].highcharts;
 				var config = function (input) { return deepMerge(buildConfig(input, o), o.highcharts || {}); };
-				clearContainer(el);
-				var hcChart = choice.H.chart(el, config(data));
-				return makeHandle('highcharts', hcChart, el, o,
-					function (chart, input) { chart.update(config(input), true, true); },
-					function (chart) { chart.reflow(); },
-					function (chart) { chart.destroy(); });
+				var first = H ? config(data) : null;
+				var problem = highchartsProblem(H, first);
+				if (!problem) {
+					clearContainer(el);
+					var hcChart = H.chart(el, first);
+					return makeHandle('highcharts', hcChart, el, o,
+						function (chart, input) {
+							var next = config(input);
+							var missing = missingSeriesTypes(H, next);
+							if (missing.length) throw fail(highchartsName(H) + ' has no ' + missing.join(', ') + ' series type; draw this chart with engine "echarts".');
+							chart.update(next, true, true);
+						},
+						function (chart) { chart.reflow(); },
+						function (chart) { chart.destroy(); });
+				}
+				if (mode === 'highcharts') throw fail(problem + '.');
+				if (!fallbackLogged[problem]) {
+					fallbackLogged[problem] = true;
+					lm.debug(problem + '; drawing ' + kind + ' charts with ECharts.');
+				}
 			}
 			var buildOption = builders[kind].echarts;
 			var option = function (input) { return deepMerge(buildOption(input, o), o.echarts || {}); };

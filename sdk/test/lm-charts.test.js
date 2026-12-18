@@ -425,26 +425,56 @@ test('networkChartConfig builds networkgraph nodes and links, coloring nodes by 
 	assert.strictEqual(charts.networkChartConfig({ nodes: [{ id: 'x', status: 'critical' }] }).series[0].nodes[0].color, '#9E9E9E');
 });
 
-test('highcharts() finds parent._HighCharts first, then window._HighCharts and window.Highcharts', () => {
+test('highcharts() checks the parent window first, for _Highcharts, _HighCharts and Highcharts', () => {
 	const parentH = stubHighcharts();
 	const localH = stubHighcharts();
-	const both = makeWindow({ parent: { _HighCharts: parentH } });
-	both.win._HighCharts = localH;
+	const both = makeWindow({ parent: { _Highcharts: parentH } });
+	both.win._Highcharts = localH;
 	assert.strictEqual(makeLM(both.win).charts.highcharts(), parentH);
+	assert.strictEqual(makeLM(makeWindow({ parent: { _HighCharts: parentH } }).win).charts.highcharts(), parentH);
+	assert.strictEqual(makeLM(makeWindow({ parent: { Highcharts: parentH } }).win).charts.highcharts(), parentH);
 	const local = makeWindow();
-	local.win._HighCharts = localH;
+	local.win._Highcharts = localH;
 	assert.strictEqual(makeLM(local.win).charts.highcharts(), localH);
 	const global = makeWindow();
 	global.win.Highcharts = localH;
 	assert.strictEqual(makeLM(global.win).charts.highcharts(), localH);
-	const none = makeWindow({ parent: { _HighCharts: { notAChart: true } } });
+	const none = makeWindow({ parent: { _Highcharts: { notAChart: true } } });
 	assert.strictEqual(makeLM(none.win).charts.highcharts(), null);
+});
+
+test('a Highcharts build without a needed series type (such as Highmaps without area) falls back per chart', async () => {
+	const H = stubHighcharts();
+	H.product = 'Highmaps';
+	H.version = '13.0.0';
+	delete H.seriesTypes.area;
+	const ec = stubECharts();
+	const { win, elements } = makeWindow({ parent: { _Highcharts: H } });
+	win.echarts = ec;
+	elements.a = { textContent: '' };
+	const lm = makeLM(win);
+	const lines = { series: [{ id: 'a', name: 'A', type: 'line' }], values: [[1700000000000, 1]] };
+	const handle = await lm.charts.timeChart('a', lines);
+	assert.strictEqual(handle.engine, 'highcharts');
+	// The graph fixture has an area line, which this build can't draw...
+	assert.strictEqual((await lm.charts.timeChart('a', charts.fromGraphData(graphData))).engine, 'echarts');
+	await assert.rejects(lm.charts.timeChart('a', charts.fromGraphData(graphData), { engine: 'highcharts' }),
+		(e) => e instanceof lmDefault.LMError && /Highmaps 13\.0\.0 has no area series type/.test(e.message));
+	assert.strictEqual((await lm.charts.pieChart('a', [])).engine, 'highcharts');
+	assert.strictEqual((await lm.charts.barChart('a', [])).engine, 'highcharts');
+
+	const kept = await lm.charts.timeChart('a', lines);
+	assert.throws(() => kept.update(charts.fromGraphData(graphData)), (e) => e instanceof lmDefault.LMError && /no area series type; draw this chart with engine "echarts"/.test(e.message));
+	assert.strictEqual(kept.chart.updates.length, 0);
+
+	delete H.seriesTypes;
+	assert.strictEqual((await lm.charts.timeChart('a', charts.fromGraphData(graphData))).engine, 'highcharts', 'no registry means no check');
 });
 
 test('engine selection uses Highcharts under auto and falls back to ECharts when needed', async () => {
 	const H = stubHighcharts();
 	const ec = stubECharts();
-	const { win, scripts, elements } = makeWindow({ parent: { _HighCharts: H } });
+	const { win, scripts, elements } = makeWindow({ parent: { _Highcharts: H } });
 	win.echarts = ec;
 	elements.a = { textContent: '' };
 	const lm = makeLM(win);
@@ -455,7 +485,7 @@ test('engine selection uses Highcharts under auto and falls back to ECharts when
 	const net = await lm.charts.networkChart('a', { nodes: [{ id: 'n' }], links: [] });
 	assert.strictEqual(net.engine, 'echarts');
 	assert.ok(H.charts[0] === undefined, 'the Highcharts chart in the container is destroyed first');
-	await assert.rejects(lm.charts.networkChart('a', { nodes: [] }, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /no networkgraph module/.test(e.message));
+	await assert.rejects(lm.charts.networkChart('a', { nodes: [] }, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /has no networkgraph series type/.test(e.message));
 	H.seriesTypes.networkgraph = {};
 	assert.strictEqual((await lm.charts.networkChart('a', { nodes: [] })).engine, 'highcharts');
 	assert.ok(net.chart.disposed, 'the ECharts chart in the container is disposed first');
@@ -477,7 +507,7 @@ test('engine selection uses Highcharts under auto and falls back to ECharts when
 
 test('Highcharts renderer merges overrides, updates one-to-one, reflows and destroys', async () => {
 	const H = stubHighcharts();
-	const { win, elements, observers } = makeWindow({ parent: { _HighCharts: H } });
+	const { win, elements, observers } = makeWindow({ parent: { _Highcharts: H } });
 	elements.chart = { textContent: 'Loading...' };
 	const lm = makeLM(win);
 	const handle = await lm.charts.timeChart('chart', charts.fromGraphData(graphData), {

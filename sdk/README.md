@@ -1451,8 +1451,8 @@ The add-on works in three steps:
 
 ### Engines and licenses
 
-- **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_HighCharts`. Because the widget's iframe is same-origin with the dashboard, the add-on uses that copy in place and draws into elements inside your widget. It never downloads Highcharts, and it uses whatever version and modules the portal has.
-- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's Highcharts lacks a module a chart needs (`networkgraph` for network diagrams), the add-on loads ECharts instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
+- **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_Highcharts` (a Highmaps build, which includes the core Highcharts chart API). Because the widget's iframe is same-origin with the dashboard, the add-on uses that copy in place and draws into elements inside your widget. It never downloads Highcharts, and it uses whatever version and series types the portal's build has.
+- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, or `networkgraph` for network diagrams), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
 
 Every handle says which engine drew it (`handle.engine`). [examples/chart-data-probe.html](examples/chart-data-probe.html) shows what your portal's Highcharts offers.
 
@@ -1463,12 +1463,14 @@ Give each chart container a height (for example `style="height: 300px;"`). Both 
 <details>
 <summary><strong><code>lm.charts.highcharts()</code></strong></summary>
 
-Returns the portal's Highcharts namespace, or `null` when none can be reached. It looks for `window.parent._HighCharts`, then `window._HighCharts`, then `window.Highcharts`, and only accepts an object with a `chart()` function.
+Returns the portal's Highcharts namespace, or `null` when none can be reached. It checks the parent (dashboard) window first and then the widget's own window, looking for `_Highcharts`, `_HighCharts` and `Highcharts` in each, and only accepts an object with a `chart()` function.
 
 ```js
 var H = lm.charts.highcharts();
-if (H) lm.info("Highcharts " + H.version + ", networkgraph: " + !!H.seriesTypes.networkgraph);
+if (H) lm.info(H.product + " " + H.version + ", series types: " + Object.keys(H.seriesTypes).join(", "));
 ```
+
+Before drawing with Highcharts, each renderer checks that the build has every series type the chart uses. Under `engine: "auto"` a chart that needs a missing type is drawn with ECharts instead; with `engine: "highcharts"` it throws an `LMError` naming the missing types. A Highcharts chart whose `update()` data needs a missing type (for example a graph that gains an area line) throws the same error.
 
 </details>
 
@@ -1708,7 +1710,7 @@ if (H) H.chart(document.getElementById("chart"), config);
 | `Invalid verb: DELETE` | `DELETE` is intentionally not enabled in the SDK. |
 | `Could not load ECharts` | Every script source failed, usually because the portal's Content Security Policy or your network blocks `cdn.jsdelivr.net`. Host `echarts.min.js` somewhere allowed and pass it as `src` to `lm.charts.configure`. |
 | Charts use ECharts instead of Highcharts | The portal's Highcharts can't be reached: the widget isn't on a dashboard, or the parent page isn't same-origin. Check `lm.charts.highcharts()` and `lm.context.isEmbedded()`, or run the chart data probe. |
-| A network chart draws with ECharts | The portal's Highcharts doesn't include the `networkgraph` module, so `auto` falls back. The probe lists the available series types. |
+| Some charts draw with ECharts on a dashboard | The portal's Highcharts build lacks a series type that chart needs (such as `area` for graphs with filled lines, or `networkgraph`), so `auto` falls back for that chart. The probe lists the available series types. Set `logLevel: "debug"` to see the reason in the console. |
 | A chart container stays empty | The container has no height. Give it one, for example `style="height: 300px;"`. |
 | `lm.charts` is undefined | `lm-charts.js` must be loaded after `lm-sdk.js`. |
 | Log messages never reach LM Logs | Forwarding is off by default. Set `logs.enabled` and a `logs.resourceId` that matches a monitored resource. The ingest endpoint needs bearer or LMv1 credentials and might not accept integrated authentication. |

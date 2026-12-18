@@ -7,7 +7,7 @@
 
 	Sections:
 	- Environment (portal host, dashboard id, LMGlobalData keys).
-	- Highcharts: where the portal's copy (_HighCharts) was found, its version, series types and global time options,
+	- Highcharts: where the portal's copy (_Highcharts) was found, its version, series types and global time options,
 	  plus a test chart drawn inside this widget with the dashboard page's Highcharts.
 	- ECharts load test (the fallback engine): loads the pinned jsDelivr build, reports its version and any Content
 	  Security Policy blocks, and draws a small time chart.
@@ -120,8 +120,10 @@
 			}
 		}
 		var parentWin = lm.context.isEmbedded() ? window.parent : null;
-		var candidates = [["parent._HighCharts", safeGet(parentWin, "_HighCharts")], ["window._HighCharts", window._HighCharts],
-			["window.Highcharts", window.Highcharts], ["parent.Highcharts", safeGet(parentWin, "Highcharts")]];
+		var candidates = [];
+		[["parent", parentWin], ["window", window]].forEach(function (w) {
+			["_Highcharts", "_HighCharts", "Highcharts"].forEach(function (name) { candidates.push([w[0] + "." + name, safeGet(w[1], name)]); });
+		});
 		candidates.forEach(function (c) { row(c[0], c[1] ? typeof c[1] + (typeof c[1].chart === "function" ? ", has chart()" : ", NO chart()") : "absent", c[1] ? "ok" : ""); });
 		var found = candidates.filter(function (c) { return c[1] && typeof c[1].chart === "function"; })[0];
 		var H = found ? found[1] : null;
@@ -132,9 +134,9 @@
 			row("Version", String(H.version) + " (" + (H.product || "product unknown") + ")");
 			row("Same object as parent.Highcharts", String(H === safeGet(parentWin, "Highcharts")));
 			row("stockChart / mapChart / ganttChart", [typeof H.stockChart, typeof H.mapChart, typeof H.ganttChart].join(" / "));
-			var types = Object.keys(H.seriesTypes || {}).sort();
-			row("Series types", types.join(", "));
-			["area", "column", "bar", "pie", "networkgraph"].forEach(function (t) {
+			var types = Object.keys(H.seriesTypes || (H.SeriesRegistry && H.SeriesRegistry.seriesTypes) || {}).sort();
+			row("Series types", types.join(", ") || "(no series registry exposed)");
+			["line", "area", "column", "bar", "pie", "networkgraph"].forEach(function (t) {
 				row("Has " + t, String(types.indexOf(t) !== -1), types.indexOf(t) !== -1 ? "ok" : "bad");
 			});
 			var defaults = H.getOptions ? H.getOptions() : {};
@@ -177,20 +179,22 @@
 					a.push([now - i * 60000, i % 15 === 7 ? null : Math.round(50 + 40 * Math.sin(i / 6))]);
 					b.push([now - i * 60000, Math.round(20 + 10 * Math.cos(i / 5))]);
 				}
+				// Highmaps builds may lack "area", so draw lines when it's missing...
+				var type = types.indexOf("area") !== -1 || !types.length ? "area" : "line";
 				return {
 					chart: { zooming: { type: "x" }, zoomType: "x" },
 					time: { useUTC: false },
-					title: { text: null },
+					title: { text: type === "area" ? null : "Line chart (this build has no area series type)" },
 					credits: { enabled: false },
 					xAxis: { type: "datetime" },
 					yAxis: { title: { text: "Probe" } },
-					plotOptions: { area: { stacking: "normal", fillOpacity: 0.35, marker: { enabled: false } } },
-					series: [{ type: "area", name: "A (gaps every 15 minutes)", data: a, color: "#2196F3" }, { type: "area", name: "B (stacked)", data: b, color: "#4CAF50" }]
+					plotOptions: { series: { marker: { enabled: false } }, area: { stacking: "normal", fillOpacity: 0.35 } },
+					series: [{ type: type, name: "A (gaps every 15 minutes)", data: a, color: "#2196F3" }, { type: type, name: "B" + (type === "area" ? " (stacked)" : ""), data: b, color: "#4CAF50" }]
 				};
 			});
 		});
 		document.getElementById("hcNetwork").addEventListener("click", function () {
-			if (H && !(H.seriesTypes || {}).networkgraph) {
+			if (H && types.indexOf("networkgraph") === -1) {
 				hcResult.innerHTML = "<div class=\"bad\">This Highcharts has no networkgraph module; lm.charts.networkChart will use ECharts.</div>";
 				return;
 			}
