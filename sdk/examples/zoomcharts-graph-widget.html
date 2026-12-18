@@ -1,0 +1,157 @@
+<!--
+	Example LogicMonitor Text widget that plots an instance graph with ZoomCharts, the charting library LogicMonitor
+	dashboards already license. Pick a resource, datasource, instance and graph, and the widget draws the graph's lines
+	in a TimeChart, plus a column chart comparing each line's average.
+
+	SDK commands this script helps demonstrate:
+	- lm.auth.fromTokens()
+	- lm.charts.facetChart()
+	- lm.charts.fromGraphData()
+	- lm.charts.timeChart()
+	- lm.charts.toCategories()
+	- lm.context.onReady()
+	- lm.getAll()
+	- lm.getDeviceDataSources()
+	- lm.getDeviceInstances()
+	- lm.getDevices()
+	- lm.getGraphData()
+-->
+<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+<div id="apiIDToken" style="display:none">##apiID##</div>
+<div id="apiKeyToken" style="display:none">##apiKey##</div>
+
+<div style="margin-bottom: 8px;">
+	<select id="resourceSelect"><option value="">Loading resources...</option></select>
+	<select id="datasourceSelect" disabled><option value="">Choose a datasource...</option></select>
+	<select id="instanceSelect" disabled><option value="">Choose an instance...</option></select>
+	<select id="graphSelect" disabled><option value="">Choose a graph...</option></select>
+	<select id="rangeSelect">
+		<option value="3600">1 hour</option>
+		<option value="14400">4 hours</option>
+		<option value="86400" selected>24 hours</option>
+		<option value="604800">7 days</option>
+	</select>
+</div>
+<div id="status">&nbsp;</div>
+<div id="timeChart" style="height: 300px;">Choose a resource, datasource, instance and graph.</div>
+<div id="averages" style="height: 180px;">&nbsp;</div>
+
+<!-- Load the SDK first, then the charts add-on, which adds lm.charts... -->
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
+
+<script>
+	lm.context.onReady(async function () {
+		lm.configure({ widgetName: "ZoomCharts Graph Example" });
+		lm.auth.fromTokens();
+
+		var resourceSelect = document.getElementById("resourceSelect");
+		var datasourceSelect = document.getElementById("datasourceSelect");
+		var instanceSelect = document.getElementById("instanceSelect");
+		var graphSelect = document.getElementById("graphSelect");
+		var rangeSelect = document.getElementById("rangeSelect");
+		var status = document.getElementById("status");
+
+		// Chart handles, kept so later selections update the same charts...
+		var timeChart = null;
+		var averages = null;
+		var request = 0;
+
+		function fillSelect(select, defaultText, options) {
+			select.textContent = "";
+			var defaultOption = document.createElement("option");
+			defaultOption.value = "";
+			defaultOption.textContent = defaultText;
+			select.appendChild(defaultOption);
+			options.forEach(function (o) {
+				var option = document.createElement("option");
+				option.value = o.value;
+				option.textContent = o.text;
+				if (o.datasourceId) option.dataset.datasourceId = o.datasourceId;
+				select.appendChild(option);
+			});
+			select.disabled = !options.length;
+		}
+
+		async function drawGraph() {
+			var requestId = ++request;
+			if (!instanceSelect.value || !graphSelect.value) return;
+			status.textContent = "Loading graph data...";
+			try {
+				var end = Math.floor(Date.now() / 1000);
+				var graph = await lm.getGraphData(resourceSelect.value, datasourceSelect.value, instanceSelect.value, graphSelect.value, {
+					start: end - Number(rangeSelect.value), end: end
+				});
+				// Ignore this result if the user picked something else in the meantime...
+				if (requestId !== request) return;
+
+				// Convert the graph's timestamps and lines into series once, then feed both charts...
+				var series = lm.charts.fromGraphData(graph);
+				var categories = lm.charts.toCategories(series, "avg");
+				if (timeChart) {
+					timeChart.update(series);
+					averages.update(categories);
+				} else {
+					// The first call loads ZoomCharts and applies the portal's license from LMGlobalData...
+					timeChart = await lm.charts.timeChart("timeChart", series);
+					averages = await lm.charts.facetChart("averages", categories, { name: "Average" });
+				}
+				status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points.";
+			} catch (e) {
+				if (requestId !== request) return;
+				status.textContent = "Error: " + e.message;
+				lm.error(e);
+			}
+		}
+
+		resourceSelect.addEventListener("change", async function () {
+			fillSelect(datasourceSelect, "Choose a datasource...", []);
+			fillSelect(instanceSelect, "Choose an instance...", []);
+			fillSelect(graphSelect, "Choose a graph...", []);
+			if (!resourceSelect.value) return;
+			try {
+				var datasources = await lm.getDeviceDataSources(resourceSelect.value, {
+					fields: "id,dataSourceId,dataSourceName,dataSourceDisplayName", sort: "dataSourceDisplayName"
+				});
+				// The value is the device datasource id (for instances and graph data); the datasource id lists the graphs...
+				fillSelect(datasourceSelect, "Choose a datasource...", datasources.map(function (d) {
+					return { value: d.id, text: d.dataSourceDisplayName || d.dataSourceName, datasourceId: d.dataSourceId };
+				}));
+			} catch (e) {
+				status.textContent = "Error: " + e.message;
+				lm.error(e);
+			}
+		});
+
+		datasourceSelect.addEventListener("change", async function () {
+			fillSelect(instanceSelect, "Choose an instance...", []);
+			fillSelect(graphSelect, "Choose a graph...", []);
+			if (!datasourceSelect.value) return;
+			var datasourceId = datasourceSelect.selectedOptions[0].dataset.datasourceId;
+			try {
+				var results = await Promise.all([
+					lm.getDeviceInstances(resourceSelect.value, datasourceSelect.value, { fields: "id,displayName", sort: "displayName" }),
+					lm.getAll("/setting/datasources/" + datasourceId + "/graphs", { fields: "id,name,title" })
+				]);
+				fillSelect(instanceSelect, "Choose an instance...", results[0].map(function (i) { return { value: i.id, text: i.displayName }; }));
+				fillSelect(graphSelect, "Choose a graph...", results[1].items.map(function (g) { return { value: g.id, text: g.title || g.name }; }));
+			} catch (e) {
+				status.textContent = "Error: " + e.message;
+				lm.error(e);
+			}
+		});
+
+		instanceSelect.addEventListener("change", drawGraph);
+		graphSelect.addEventListener("change", drawGraph);
+		rangeSelect.addEventListener("change", drawGraph);
+
+		try {
+			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName", maxItems: 1000 });
+			fillSelect(resourceSelect, "Choose a resource...", devices.map(function (d) { return { value: d.id, text: d.displayName }; }));
+			status.textContent = devices.length + " resources.";
+		} catch (e) {
+			status.textContent = "Error: " + e.message;
+			lm.error(e);
+		}
+	});
+</script>

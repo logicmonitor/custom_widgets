@@ -1,0 +1,403 @@
+<!--
+	Chart engine probe for LogicMonitor Text widgets.
+
+	Reports whether the ZoomCharts and yFiles libraries that LogicMonitor dashboards use can be reached and licensed from
+	inside a custom widget, and dumps sample API responses (graph, instance and widget data) for use as test fixtures.
+	Nothing in this widget writes to the portal: every API call is a GET.
+
+	Sections:
+	- License data from LMGlobalData.ZoomChartInfo and LMGlobalData.YFilesInfo (keys are masked).
+	- Chart libraries exposed by the dashboard page (globals, script tags, module preloads and loaded resources).
+	- ZoomCharts load test inside this widget's iframe, with the license applied.
+	- yFiles render test using the dashboard page's copy, if one can be reached.
+	- Sample response dumps.
+-->
+<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+<div id="apiIDToken" style="display:none">##apiID##</div>
+<div id="apiKeyToken" style="display:none">##apiKey##</div>
+
+<div id="probeReport">Running probe...</div>
+
+<h4>ZoomCharts load test</h4>
+<div>
+	<select id="zcSource"><option value="">Detecting sources...</option></select>
+	<select id="zcKeyMode">
+		<option value="cleaned">Cleaned license key</option>
+		<option value="raw">Raw license key (as stored)</option>
+		<option value="none">No license (expect "License key required" overlay)</option>
+	</select>
+	<button id="zcLoad" type="button">Load and render</button>
+	<span>&nbsp;Reload the widget before trying another source or key mode.</span>
+</div>
+<div id="zcResult">&nbsp;</div>
+<div id="zcChart" style="height:220px;">&nbsp;</div>
+
+<h4>yFiles render test</h4>
+<div><button id="yfLoad" type="button">Try yFiles</button></div>
+<div id="yfResult">&nbsp;</div>
+<div id="yfChart" style="height:160px; border:1px dashed #ccc;">&nbsp;</div>
+
+<h4>Sample responses</h4>
+<div>
+	<button id="listWidgets" type="button">List this dashboard's widgets</button>
+	<span id="widgetList">&nbsp;</span>
+</div>
+<div style="margin-top:6px;">
+	Resource id <input id="sDevice" size="7" value="">
+	Device datasource id <input id="sDds" size="7" value="">
+	Instance id <input id="sInstance" size="7" value="">
+	Graph id <input id="sGraph" size="7" value="">
+	Widget id <input id="sWidget" size="7" value="">
+	Hours <input id="sHours" size="3" value="1">
+	Max points <input id="sMax" size="4" value="20">
+</div>
+<div style="margin-top:6px;">
+	<button id="dumpGraph" type="button">getGraphData</button>
+	<button id="dumpInstance" type="button">getInstanceData</button>
+	<button id="dumpWidget" type="button">getWidgetData</button>
+	<button id="copyDump" type="button">Copy</button>
+</div>
+<textarea id="dumpOutput" rows="16" style="width:100%; font-family:monospace; font-size:11px;">Responses appear here.</textarea>
+
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+
+<script>
+	lm.context.onReady(async function () {
+		lm.configure({ widgetName: "Chart Engine Probe", logLevel: "info" });
+		lm.info("Auth mode: " + lm.auth.fromTokens());
+
+		// Newest ZoomCharts build released on or before the license's "upgrades until" date when this probe was written...
+		var PINNED_ZOOMCHARTS_URL = "https://cdn.zoomcharts-cloud.com/1/21/23/zoomcharts.js";
+
+		var report = document.getElementById("probeReport");
+		var parentWin = lm.context.isEmbedded() ? window.parent : null;
+		var parentDoc = lm.context.parentDocument();
+		var host = lm.context.portal() || location.hostname;
+		var lines = [];
+
+		lm.context.injectStyle("probeStyle",
+			"#probeReport table { border-collapse: collapse; width: 100%; margin-bottom: 8px; }" +
+			"#probeReport td { border-bottom: 1px solid #ddd; padding: 2px 6px; vertical-align: top; font-size: 12px; }" +
+			"#probeReport td:first-child { white-space: nowrap; font-weight: bold; width: 1%; }" +
+			".ok { color: #2e7d32; } .bad { color: #c62828; } .warn { color: #b26a00; }");
+
+		function section(title) {
+			lines.push({ section: title });
+		}
+
+		function row(label, value, cls) {
+			lines.push({ label: label, value: value, cls: cls || "" });
+		}
+
+		function render() {
+			var html = "";
+			var open = false;
+			lines.forEach(function (l) {
+				if (l.section) {
+					if (open) html += "</table>";
+					html += "<h4>" + lm.escapeHtml(l.section) + "</h4><table>";
+					open = true;
+					return;
+				}
+				html += "<tr><td>" + lm.escapeHtml(l.label) + "</td><td class=\"" + l.cls + "\">" + lm.escapeHtml(l.value) + "</td></tr>";
+			});
+			if (open) html += "</table>";
+			report.innerHTML = html;
+		}
+
+		function mask(value) {
+			var s = String(value || "");
+			return s.length > 8 ? s.slice(0, 4) + "..." + s.slice(-4) + " (" + s.length + " chars)" : "(" + s.length + " chars)";
+		}
+
+		function cleanZoomChartsKey(raw) {
+			return String(raw || "").replace(/"\s*\+\s*"/g, "").replace(/\s+/g, "");
+		}
+
+		// The license name looks like "ZCB-xxxxxxxx: ...; upgrades until: 2026-12-12". The third character is the license
+		// type; for type "B" the library compares the trailing date with today's date and shows an "expired" banner after it...
+		function zoomChartsLicenseInfo(license) {
+			var s = String(license || "");
+			var date = (s.match(/(\d{4}-\d{2}-\d{2})\s*$/) || [])[1] || null;
+			var type = s.charAt(2) || "";
+			var today = new Date().toISOString().slice(0, 10);
+			return { type: type, date: date, expired: type === "B" && !!date && date < today, buildCutoff: (type === "F" || type === "O") ? date : null };
+		}
+
+		function hostMatches(domains) {
+			return (domains || []).some(function (d) {
+				d = String(d).replace(/^\*\./, "").toLowerCase();
+				return host === d || host.slice(-(d.length + 1)) === "." + d;
+			});
+		}
+
+		function safeGet(obj, name) {
+			try {
+				return obj ? obj[name] : undefined;
+			} catch (e) {
+				return undefined;
+			}
+		}
+
+		// ---- Environment ----
+		section("Environment");
+		row("Portal host", host);
+		row("Embedded in dashboard", String(lm.context.isEmbedded()), lm.context.isEmbedded() ? "ok" : "bad");
+		row("Dashboard id", lm.context.dashboardId() || "(unknown)");
+		var globalData = lm.context.globalData("", null);
+		row("LMGlobalData keys", globalData ? Object.keys(globalData).sort().join(", ") : "(not readable)", globalData ? "" : "bad");
+
+		// ---- ZoomCharts license ----
+		section("ZoomCharts license (LMGlobalData.ZoomChartInfo)");
+		var zcLicense = lm.context.globalData("ZoomChartInfo.ZoomChartsLicense", null);
+		var zcRawKey = lm.context.globalData("ZoomChartInfo.ZoomChartsLicenseKey", null);
+		var zcKey = cleanZoomChartsKey(zcRawKey);
+		row("ZoomChartInfo present", String(!!lm.context.globalData("ZoomChartInfo", null)), zcLicense ? "ok" : "bad");
+		row("License", zcLicense || "(missing)");
+		if (zcLicense) {
+			var zcInfo = zoomChartsLicenseInfo(zcLicense);
+			row("License type", zcInfo.type || "(unknown)");
+			row("License date", zcInfo.date || "(none)");
+			if (zcInfo.type === "B") {
+				row("Expired (type B compares to today)", String(zcInfo.expired), zcInfo.expired ? "bad" : "ok");
+			} else if (zcInfo.buildCutoff) {
+				row("Library build cutoff", "Builds after " + zcInfo.buildCutoff + " are rejected", "warn");
+			}
+			var zcDomain = (zcLicense.match(/\*\.([a-z0-9.-]+)/i) || [])[1];
+			var zcCovers = zcDomain ? hostMatches([zcDomain]) : null;
+			row("Covers this host", zcDomain ? String(zcCovers) + " (license domain *." + zcDomain + ")" : "unknown", zcCovers ? "ok" : "warn");
+		}
+		row("Raw key", mask(zcRawKey));
+		row("Cleaned key", mask(zcKey) + (/^[0-9a-f]+$/i.test(zcKey) ? ", hex only" : ", NOT hex only"), /^[0-9a-f]+$/i.test(zcKey) ? "ok" : "bad");
+
+		// ---- yFiles license ----
+		section("yFiles license (LMGlobalData.YFilesInfo.YFilesLicenseKey)");
+		var yfLicense = lm.context.globalData("YFilesInfo.YFilesLicenseKey", null);
+		if (yfLicense && typeof yfLicense === "object") {
+			["product", "version", "type", "package", "date", "subscription", "distribution", "localhost", "fileSystemAllowed"].forEach(function (k) {
+				row(k, String(yfLicense[k]));
+			});
+			row("domains", (yfLicense.domains || []).join(", "));
+			row("Covers this host", String(hostMatches(yfLicense.domains)), hostMatches(yfLicense.domains) ? "ok" : "bad");
+			row("key", mask(yfLicense.key));
+		} else {
+			row("YFilesLicenseKey", "(missing)", "bad");
+		}
+
+		// ---- Libraries on the dashboard page ----
+		section("Chart libraries on the dashboard page");
+		var zcNs = safeGet(parentWin, "ZoomCharts");
+		var zcVersion = zcNs && zcNs.PackageInfo ? zcNs.PackageInfo.Version + " (built " + zcNs.PackageInfo.Built + ")" : null;
+		row("parent.ZoomCharts", zcNs ? "present" + (zcVersion ? ", version " + zcVersion : "") : "absent", zcNs ? "ok" : "");
+		["TimeChart", "PieChart", "FacetChart", "NetChart", "GeoChart"].forEach(function (name) {
+			row("parent." + name, typeof safeGet(parentWin, name));
+		});
+		var yfNs = safeGet(parentWin, "yfiles") || safeGet(parentWin, "yFiles");
+		row("parent.yfiles / parent.yFiles", yfNs ? "present" : "absent", yfNs ? "ok" : "");
+		var yfGraphComponent = (yfNs && yfNs.GraphComponent) || safeGet(parentWin, "GraphComponent");
+		var yfLicenseApi = (yfNs && yfNs.License) || safeGet(parentWin, "License");
+		row("GraphComponent reachable", String(typeof yfGraphComponent === "function"), typeof yfGraphComponent === "function" ? "ok" : "");
+		row("License API reachable", String(!!(yfLicenseApi && "value" in yfLicenseApi)));
+
+		var portalZoomChartsUrl = null;
+		var urls = [];
+		if (parentDoc) {
+			Array.prototype.forEach.call(parentDoc.querySelectorAll("script[src], link[rel=modulepreload][href], link[rel=preload][href]"), function (el) {
+				urls.push((el.tagName === "SCRIPT" ? (el.type === "module" ? "module " : "script ") : "preload ") + (el.src || el.href));
+			});
+			try {
+				parentWin.performance.getEntriesByType("resource").forEach(function (entry) {
+					if (/\.m?js(\?|$)/i.test(entry.name)) urls.push("resource " + entry.name);
+				});
+			} catch (e) {
+				/* performance API unavailable... */
+			}
+		}
+		var chartUrls = urls.filter(function (u) { return /zoomchart|yfiles|yworks/i.test(u); });
+		chartUrls.forEach(function (u) {
+			row("Chart library URL", u);
+			var m = u.match(/(https?:\/\/\S*zoomcharts[^\s]*\.js)/i);
+			if (m && !portalZoomChartsUrl) portalZoomChartsUrl = m[1];
+		});
+		row("Script URLs scanned", urls.length + " (" + chartUrls.length + " mention zoomcharts or yfiles)");
+		if (!chartUrls.length) row("Note", "No library URL found. The libraries may be bundled into the portal's own scripts, which still makes the globals above the only reachable copy.", "warn");
+
+		render();
+
+		// ---- ZoomCharts load test ----
+		var zcSource = document.getElementById("zcSource");
+		var zcResult = document.getElementById("zcResult");
+		zcSource.textContent = "";
+		[[portalZoomChartsUrl, "Portal's ZoomCharts URL"], [PINNED_ZOOMCHARTS_URL, "Pinned CDN 1.21.23"]].forEach(function (pair) {
+			if (!pair[0]) return;
+			var option = document.createElement("option");
+			option.value = pair[0];
+			option.textContent = pair[1] + " (" + pair[0] + ")";
+			zcSource.appendChild(option);
+		});
+
+		var cspViolations = [];
+		document.addEventListener("securitypolicyviolation", function (e) {
+			cspViolations.push(e.violatedDirective + " blocked " + e.blockedURI);
+		});
+
+		function loadScript(src) {
+			return new Promise(function (resolve, reject) {
+				var s = document.createElement("script");
+				s.src = src;
+				s.onload = resolve;
+				s.onerror = function () { reject(new Error("Script failed to load: " + src)); };
+				document.head.appendChild(s);
+			});
+		}
+
+		document.getElementById("zcLoad").addEventListener("click", async function () {
+			var mode = document.getElementById("zcKeyMode").value;
+			var messages = [];
+			var originalLog = console.log;
+			var originalError = console.error;
+			function capture(level, original) {
+				return function () {
+					var text = Array.prototype.join.call(arguments, " ");
+					if (/zoomcharts/i.test(text)) messages.push(level + ": " + text);
+					return original.apply(console, arguments);
+				};
+			}
+			console.log = capture("log", originalLog);
+			console.error = capture("error", originalError);
+
+			if (mode !== "none") {
+				window.ZoomChartsLicense = zcLicense;
+				window.ZoomChartsLicenseKey = mode === "raw" ? zcRawKey : zcKey;
+			}
+			var started = Date.now();
+			try {
+				if (!window.ZoomCharts) await loadScript(zcSource.value);
+				var ns = window.ZoomCharts;
+				var now = Date.now();
+				var values = [];
+				for (var i = 60; i >= 0; i--) values.push([now - i * 60000, Math.round(50 + 40 * Math.sin(i / 6))]);
+				document.getElementById("zcChart").textContent = "";
+				new ns.TimeChart({
+					container: document.getElementById("zcChart"),
+					area: { height: 200 },
+					data: { units: ["s", "m", "h", "d"], preloaded: { values: values, unit: "m", from: values[0][0], to: now + 1, dataLimitFrom: values[0][0], dataLimitTo: now + 1 } },
+					series: [{ type: "line", name: "Probe", data: { index: 1 }, style: { lineColor: "#2196F3", lineWidth: 2 } }]
+				});
+				await lm.sleep(1500);
+				var summary = "Loaded ZoomCharts " + (ns.PackageInfo ? ns.PackageInfo.Version + " (built " + ns.PackageInfo.Built + ")" : "(version unknown)") +
+					" in " + (Date.now() - started) + " ms using " + mode + " key.";
+				zcResult.innerHTML = "<div class=\"ok\">" + lm.escapeHtml(summary) + "</div>";
+			} catch (e) {
+				zcResult.innerHTML = "<div class=\"bad\">" + lm.escapeHtml(e.message) + "</div>";
+				lm.error(e);
+			} finally {
+				console.log = originalLog;
+				console.error = originalError;
+			}
+			messages.concat(cspViolations.map(function (v) { return "CSP: " + v; })).forEach(function (m) {
+				var div = document.createElement("div");
+				div.className = /error|CSP|invalid|expired|not found/i.test(m) ? "bad" : "ok";
+				div.textContent = m;
+				zcResult.appendChild(div);
+			});
+			if (!messages.length) {
+				var note = document.createElement("div");
+				note.className = "warn";
+				note.textContent = "No ZoomCharts console messages captured. Check the chart for a license overlay or banner.";
+				zcResult.appendChild(note);
+			}
+		});
+
+		// ---- yFiles render test ----
+		document.getElementById("yfLoad").addEventListener("click", function () {
+			var out = document.getElementById("yfResult");
+			if (typeof yfGraphComponent !== "function") {
+				out.innerHTML = "<div class=\"bad\">No reachable GraphComponent on the dashboard page, so yFiles can't be used from widgets this way.</div>";
+				return;
+			}
+			try {
+				if (yfLicenseApi && yfLicense) yfLicenseApi.value = yfLicense;
+				var container = document.getElementById("yfChart");
+				container.textContent = "";
+				var gc = new yfGraphComponent(container);
+				var graph = gc.graph;
+				var a = graph.createNode();
+				var b = graph.createNode();
+				if (graph.setNodeCenter && yfNs && yfNs.Point) graph.setNodeCenter(b, new yfNs.Point(120, 0));
+				graph.createEdge(a, b);
+				if (gc.fitGraphBounds) gc.fitGraphBounds();
+				out.innerHTML = "<div class=\"ok\">Created a GraphComponent in this widget. Check the box below for two nodes and a license notice.</div>";
+			} catch (e) {
+				out.innerHTML = "<div class=\"bad\">" + lm.escapeHtml(e.name + ": " + e.message) + "</div>";
+				lm.error(e);
+			}
+		});
+
+		// ---- Sample responses ----
+		var dumpOutput = document.getElementById("dumpOutput");
+
+		function val(id) {
+			return document.getElementById(id).value.trim();
+		}
+
+		function range() {
+			var end = Math.floor(Date.now() / 1000);
+			return { start: end - Math.max(1, Number(val("sHours")) || 1) * 3600, end: end };
+		}
+
+		// Shortens long arrays so a response is small enough to keep as a test fixture...
+		function trim(value, max, depth) {
+			if (Array.isArray(value)) {
+				var list = value.length > max ? value.slice(0, max) : value;
+				return list.map(function (v) { return trim(v, max, (depth || 0) + 1); });
+			}
+			if (value && typeof value === "object") {
+				var o = {};
+				Object.keys(value).forEach(function (k) { o[k] = trim(value[k], max, (depth || 0) + 1); });
+				return o;
+			}
+			return value;
+		}
+
+		async function dump(fn) {
+			dumpOutput.value = "Loading...";
+			try {
+				var data = await fn();
+				dumpOutput.value = JSON.stringify(trim(data, Math.max(1, Number(val("sMax")) || 20)), null, 2);
+			} catch (e) {
+				dumpOutput.value = "Error: " + e.message;
+				lm.error(e);
+			}
+		}
+
+		document.getElementById("dumpGraph").addEventListener("click", function () {
+			dump(function () { return lm.getGraphData(val("sDevice"), val("sDds"), val("sInstance"), val("sGraph"), range()); });
+		});
+		document.getElementById("dumpInstance").addEventListener("click", function () {
+			dump(function () { return lm.getInstanceData(val("sDevice"), val("sDds"), val("sInstance"), range()); });
+		});
+		document.getElementById("dumpWidget").addEventListener("click", function () {
+			dump(function () { return lm.getWidgetData(val("sWidget"), range()); });
+		});
+		document.getElementById("copyDump").addEventListener("click", function () {
+			dumpOutput.select();
+			document.execCommand("copy");
+		});
+		document.getElementById("listWidgets").addEventListener("click", async function () {
+			var out = document.getElementById("widgetList");
+			var dashboardId = lm.context.dashboardId();
+			if (!dashboardId) {
+				out.textContent = "Dashboard id unknown.";
+				return;
+			}
+			try {
+				var widgets = await lm.getDashboardWidgets(dashboardId, { fields: "id,name,type" });
+				out.textContent = widgets.map(function (w) { return w.id + " " + w.type + " \"" + w.name + "\""; }).join(" | ");
+			} catch (e) {
+				out.textContent = "Error: " + e.message;
+				lm.error(e);
+			}
+		});
+	});
+</script>

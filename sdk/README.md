@@ -29,6 +29,7 @@ You spend your time on what the widget shows, not on how it gets its data.
   - [Context helpers](#context-helpers)
   - [Logging](#logging)
   - [Utilities](#utilities)
+- [Charts (ZoomCharts add-on)](#charts-zoomcharts-add-on)
 - [Troubleshooting](#troubleshooting)
 
 ## Installation
@@ -94,6 +95,8 @@ These are complete example widgets demonstrating use of the SDK that you can pas
 - [examples/device-list-widget.html](examples/device-list-widget.html) is a minimal widget that lists devices with active alerts using the query builder and `lm.getAlerts`.
 - [examples/device-list-widget2.html](examples/device-list-widget2.html) is a more elaborate version of the above **device-list-widget** example. This widget will display a table of devices in alert status (i.e. alert status is something other than "none"), with columns for a colored icon indicating the highest severity for each device, the device name, and its system info. Each device name will be a link to the device's alert details page.
 - [examples/instance-browser-widget.html](examples/instance-browser-widget.html) is a drill-down widget: choose a resource, then a datasource, and it lists that datasource's instances.
+- [examples/zoomcharts-graph-widget.html](examples/zoomcharts-graph-widget.html) plots an instance graph with ZoomCharts: choose a resource, datasource, instance and graph, and it draws a time chart of the graph's lines plus a column chart of each line's average. Uses the [Charts add-on](#charts-zoomcharts-add-on).
+- [examples/chart-engine-probe.html](examples/chart-engine-probe.html) is a diagnostic widget. It reports whether ZoomCharts and yFiles can be reached and licensed from a widget on your portal, and dumps graph, instance and widget data responses.
 - [Dashboard_Header_Widget.html](../src/Dashboard_Header_Widget.html) demonstrates use of the SDK to completely restyle a Text widget into a header that's useful for visually separating sections of a dashboard.
 
 A sample LogicMonitor dashboard containing all those examples can be downloaded [here](../Sample%20Dashboards/Widget_SDK_Examples.json). To use it, just download that JSON file to your workstation, then import it to your LogicMonitor portal's Dashboards area.
@@ -1417,6 +1420,265 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 
 </details>
 
+## Charts (ZoomCharts add-on)
+
+`lm-charts.js` is an optional add-on that plots SDK data with [ZoomCharts](https://zoomcharts.com), the charting library LogicMonitor dashboards already license. It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
+
+```html
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
+```
+
+The add-on works in three steps:
+
+1. **Adapters** turn API responses into a small, normalized shape: series for time charts, slices for pie charts, categories for column charts. They are plain functions that make no requests.
+2. **Renderers** load ZoomCharts into the widget (once), apply the portal's license, and draw a chart into an element.
+3. Each renderer returns a **handle** you use to update or remove the chart.
+
+```html
+<div id="chart" style="height: 300px;">Loading...</div>
+<script>
+	lm.context.onReady(async function () {
+		var end = Math.floor(Date.now() / 1000);
+		var graph = await lm.getGraphData(42, 1234, 5678, 7, { start: end - 86400, end: end });
+		var chart = await lm.charts.timeChart("chart", lm.charts.fromGraphData(graph));
+	});
+</script>
+```
+
+> [!NOTE]
+> **Read only:** the add-on sends no API requests of its own. It only loads the ZoomCharts script and draws charts.
+
+### Licensing
+
+ZoomCharts reads its license from two `window` variables each time a chart is created. The add-on fills them in from the portal's `LMGlobalData.ZoomChartInfo` (`ZoomChartsLicense` and `ZoomChartsLicenseKey`). LogicMonitor stores the key with leftover string concatenation (for example `abc"+ "def`), which the add-on removes.
+
+Things to know:
+
+- **No license means no chart.** When the license is missing or invalid, ZoomCharts covers the chart with a "License key required" overlay. The add-on logs one warning.
+- **Domain:** LogicMonitor's ZoomCharts license covers `*.logicmonitor.com`. It doesn't cover GovCloud portals (`lmgov.us`) or local test pages.
+- **Expiry:** for licenses whose name starts with `ZCB-`, ZoomCharts compares the date at the end of the name (for example `upgrades until: 2026-12-12`) with today's date, and shows an "expired" banner after it. The add-on logs a warning when that date has passed. Use `lm.charts.zoomChartsLicense()` to check.
+- **Fixed library version:** the add-on loads a fixed ZoomCharts build (`lm.charts.PINNED_ZOOMCHARTS_URL`, currently 1.21.23), never the CDN's `latest`.
+
+yFiles isn't covered by the add-on. Its 3.x license is the whole `LMGlobalData.YFilesInfo.YFilesLicenseKey` object, and the library has no public CDN. Run [examples/chart-engine-probe.html](examples/chart-engine-probe.html) to see whether your portal's copy can be reached from a widget.
+
+### Loading
+
+<details>
+<summary><strong><code>lm.charts.loadZoomCharts(opts)</code> (async)</strong></summary>
+
+Applies the license and loads ZoomCharts into the widget's window once, then resolves to the `ZoomCharts` namespace (`TimeChart`, `PieChart`, `FacetChart`, `NetChart`, `GeoChart`). Concurrent callers share one load. The renderers call it for you, so you only need it to use ZoomCharts directly.
+
+Sources are tried in order until one works:
+
+1. `opts.src`, or the `src` set with `lm.charts.configure`.
+2. A ZoomCharts script the dashboard page itself loads, if any.
+3. The fixed CDN build.
+
+If every source fails (for example because a Content Security Policy blocks it), it throws an `LMError`, and a later call tries again.
+
+| Option | Description |
+| --- | --- |
+| `src` | A ZoomCharts URL to try first. |
+| `license`, `licenseKey` | Use these instead of the values in `LMGlobalData`. |
+
+```js
+var ZoomCharts = await lm.charts.loadZoomCharts();
+var chart = new ZoomCharts.GeoChart({ container: document.getElementById("map") });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.configure(options)</code></strong></summary>
+
+Sets `src` (a ZoomCharts URL to try first) or `window` (a replacement window, for tests). Returns `lm.charts`.
+
+```js
+lm.charts.configure({ src: "https://cdn.zoomcharts-cloud.com/1/21/23/zoomcharts.js" });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.zoomChartsLicense()</code></strong></summary>
+
+Returns details of the portal's ZoomCharts license, without the key, or `null` when it's missing: `license`, `id`, `type`, `date`, `domain`, `expired`, `buildCutoff`, `coversHost` and `keyLength`.
+
+```js
+var info = lm.charts.zoomChartsLicense();
+if (!info || info.expired || info.coversHost === false) lm.warn("ZoomCharts charts may not render on this portal.");
+```
+
+</details>
+
+### Adapters
+
+Normalized series, used by time charts, look like this:
+
+```js
+{
+	kind: "series",
+	title: "Throughput",
+	unit: "bps",
+	series: [{ id: "InBps", name: "Inbound", color: "#2196F3", type: "area", unit: "bps", min: 50, max: 300, avg: 150, last: 150 }],
+	values: [[1700000000000, 50], [1700000060000, 100]],   // [time in ms, value of each series...]
+	from: 1700000000000,
+	to: 1700000060000
+}
+```
+
+Missing values ("No Data", NaN, empty) become `null`, which ZoomCharts draws as a gap. Rows are sorted oldest first.
+
+<details>
+<summary><strong><code>lm.charts.fromGraphData(graph, opts)</code></strong></summary>
+
+Converts `lm.getGraphData` output (or a graph widget's data) into normalized series. Each line keeps its color, legend name and line type (`line`, `area` or `stack`). It uses LogicMonitor's own min, max and avg when they are numbers, and calculates them otherwise. Lines with `visible: false` are skipped unless `opts.includeHidden` is `true`.
+
+```js
+var series = lm.charts.fromGraphData(graph);
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.fromInstanceData(data, opts)</code></strong></summary>
+
+Converts `lm.getInstanceData` output into normalized series, one per datapoint. `opts.datapoints` (array or comma separated names) keeps only those datapoints. `opts.colors` maps datapoint names to colors.
+
+```js
+var data = await lm.getInstanceData(42, dds.id, instance.id, { start: now - 3600, end: now });
+var series = lm.charts.fromInstanceData(data, { datapoints: "InOctets,OutOctets" });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.fromWidgetData(data, opts)</code></strong></summary>
+
+Converts `lm.getWidgetData` output based on the widget type, and the result's `kind` says what came back:
+
+| Widget data | Result |
+| --- | --- |
+| Graph widgets (anything with `timestamps` and `lines`) | `{ kind: "series", ... }` |
+| `pieChart` | `{ kind: "slices", title, slices }` |
+| `bigNumber` | `{ kind: "categories", title, categories }` |
+| `table` | `{ kind: "categories", title, column, categories }`, one per row, using column `opts.column` (index or header name, default the first) |
+
+Other widget types throw an `LMError`.
+
+```js
+var result = lm.charts.fromWidgetData(await lm.getWidgetData(1234));
+if (result.kind === "slices") await lm.charts.pieChart("chart", result);
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.toCategories(source, stat, opts)</code></strong></summary>
+
+Builds column chart categories with one per series, using a statistic: `avg` (default), `max`, `min` or `last`. `opts.limit` keeps the top N. `opts.order` is `desc` (default), `asc` or `none`. If `source` is an array of items, it is converted with `toSlices` and sorted.
+
+```js
+var busiest = lm.charts.toCategories(series, "max", { limit: 5 });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.toSlices(items, mapping)</code></strong></summary>
+
+Builds `{ id, name, value, color }` items from any list, skipping items without a numeric value. By default it reads the name from `label`, `legend`, `name` or `displayName`, and the value from `value`, `count` or `total`. `mapping` can give field names or functions for `id`, `label`, `value` and `color`.
+
+```js
+var alerts = await lm.getAlerts({ filter: { cleared: false }, fields: "id,severity" });
+var counts = {};
+alerts.forEach(function (a) { counts[a.severity] = (counts[a.severity] || 0) + 1; });
+var slices = lm.charts.toSlices(Object.keys(counts).map(function (s) { return { severity: s, count: counts[s] }; }), {
+	label: function (i) { return { 2: "Warning", 3: "Error", 4: "Critical" }[i.severity] || "Info"; },
+	color: function (i) { return lm.getStatusColor(i.severity, "#999"); }
+});
+await lm.charts.pieChart("chart", slices);
+```
+
+</details>
+
+### Renderers
+
+Every renderer takes `(container, data, opts)`, where `container` is an element or element id, and resolves to a handle:
+
+| Handle member | Description |
+| --- | --- |
+| `chart` | The ZoomCharts chart. It's replaced by `update`, so read it from the handle each time. |
+| `update(data)` | Redraws the chart in the same container with new data. |
+| `destroy()` | Removes the chart and stops watching the container's size. |
+
+Common options:
+
+| Option | Description |
+| --- | --- |
+| `height` | Chart height in pixels. Without it, ZoomCharts sizes the chart to the container. |
+| `zoomcharts` | ZoomCharts settings merged over the generated ones, for anything the add-on doesn't cover. |
+| `autoResize` | Set `false` to stop resizing the chart when its container changes size. |
+| `loader` | Options passed to `loadZoomCharts`. |
+
+Any placeholder text in the container (such as "Loading...") is cleared when the chart is drawn.
+
+<details>
+<summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>
+
+Draws a TimeChart from normalized series. Lines keep their LogicMonitor colors (or a default palette), area and stack lines are filled, and the value axis shows the graph's unit. Extra options: `type` (`line` or `columns`), `area` (fill every series), `aggregation` (how ZoomCharts combines points when zoomed out: `avg` by default, or `max`, `min`, `sum`, `first`, `last`) and `title` (value axis title).
+
+```js
+var chart = await lm.charts.timeChart("chart", series, { zoomcharts: { title: { text: series.title } } });
+chart.update(lm.charts.fromGraphData(newerGraph));
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.pieChart(container, slices, opts)</code> (async)</strong></summary>
+
+Draws a PieChart from slices (`toSlices`, or `fromWidgetData`'s `{ slices }` result), using each slice's color.
+
+```js
+await lm.charts.pieChart("chart", [{ id: "up", name: "Up", value: 40, color: lm.getStatusColor("cleared") }]);
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.facetChart(container, categories, opts)</code> (async)</strong></summary>
+
+Draws a column chart from categories (`toCategories`, or `fromWidgetData`'s `{ categories }` result). Extra options: `name` (series name, default "Value"), `color` (one color for all columns) and `type` (`columns` or `line`).
+
+```js
+await lm.charts.facetChart("chart", lm.charts.toCategories(series, "avg"), { name: "Average" });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.netChart(container, network, opts)</code> (async)</strong></summary>
+
+Draws a network diagram from `{ nodes, links }`.
+
+- **Nodes:** `{ id, label or name, color, status, radius }`. Each node is colored by `color`, then by `status` (any value `lm.getStatusColor` accepts), then gray.
+- **Links:** `{ id, from, to, label, color }`. A link without an `id` gets `from-to`.
+
+```js
+await lm.charts.netChart("chart", {
+	nodes: [{ id: "core", status: "critical" }, { id: "edge1" }],
+	links: [{ from: "core", to: "edge1", label: "uplink" }]
+});
+```
+
+</details>
+
+### Settings builders
+
+`lm.charts.timeChartSettings`, `pieChartSettings`, `facetChartSettings` and `netChartSettings` return the ZoomCharts settings a renderer would use, without a container. Use them to construct a chart yourself after `loadZoomCharts()`.
+
 ## Troubleshooting
 
 | Symptom | Likely cause and fix |
@@ -1427,4 +1689,8 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 | `lm.context` helpers return `null`, `''` or `false` | The parent page is not reachable (the widget is running outside a dashboard, or the iframe is not same-origin with the portal). Check `lm.context.isEmbedded()`. |
 | `401` or `403` errors | With integrated authentication the SDK uses your own permissions, so the logged-in user may lack access. With a bearer token or LMv1 credentials, check the token's role permissions. Add `logLevel: "debug"` to `lm.configure` to see more detail. |
 | `Invalid verb: DELETE` | `DELETE` is intentionally not enabled in the SDK. |
+| A chart shows "License key required" | The ZoomCharts license wasn't found or isn't valid for this page. It's read from the parent page's `LMGlobalData.ZoomChartInfo`, so the widget must be on a dashboard on a `*.logicmonitor.com` portal. Check `lm.charts.zoomChartsLicense()`. |
+| A chart shows an "expired" banner | The date at the end of the portal's ZoomCharts license name has passed. `lm.charts.zoomChartsLicense().expired` will be `true`. This has to be fixed by LogicMonitor renewing the license in the portal. |
+| `Could not load ZoomCharts` | Every script source failed, usually because the portal's Content Security Policy or your network blocks `cdn.zoomcharts-cloud.com`. Host the file somewhere allowed and pass it as `src` to `lm.charts.configure`. |
+| `lm.charts` is undefined | `lm-charts.js` must be loaded after `lm-sdk.js`. |
 | Log messages never reach LM Logs | Forwarding is off by default. Set `logs.enabled` and a `logs.resourceId` that matches a monitored resource. The ingest endpoint needs bearer or LMv1 credentials and might not accept integrated authentication. |

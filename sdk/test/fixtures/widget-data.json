@@ -1,0 +1,41 @@
+{
+  "cgraph": {
+    "type": "cgraph",
+    "title": "CPU",
+    "verticalLabel": "%",
+    "timestamps": [1700000000, 1700000060],
+    "lines": [
+      { "label": "CPUBusyPercent", "legend": "web01", "color": "#F44336", "data": [10, 20] }
+    ]
+  },
+  "pieChart": {
+    "type": "pieChart",
+    "title": "Alerts by severity",
+    "pieChartData": [
+      { "label": "Critical", "value": 3, "color": "#DA331A" },
+      { "label": "Error", "value": 5, "color": "#F57202" },
+      { "label": "Warning", "value": "No Data", "color": "#F5CA1E" }
+    ]
+  },
+  "bigNumber": {
+    "type": "bigNumber",
+    "title": "Totals",
+    "numberData": [
+      { "legend": "Devices", "value": 42 },
+      { "legend": "Alerts", "value": "7" }
+    ]
+  },
+  "table": {
+    "type": "table",
+    "title": "Interfaces",
+    "columnHeaders": [{ "name": "In" }, { "name": "Out" }],
+    "rows": [
+      { "instanceName": "eth0", "cells": [{ "value": "100" }, { "value": 5 }] },
+      { "instanceName": "eth1", "cells": [{ "value": "No Data" }, { "value": 9 }] }
+    ]
+  },
+  "unsupported": {
+    "type": "alert",
+    "title": "Alerts"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "dataSourceName": "SNMP_Network_Interfaces",
+  "dataPoints": ["InOctets", "OutOctets", "Status"],
+  "time": [1700000120000, 1700000060000, 1700000000000],
+  "values": [
+    [300, 30, 1],
+    ["No Data", 20, 1],
+    [100, 10, 2]
+  ]
+}
