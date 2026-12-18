@@ -1,5 +1,5 @@
 /**
- * lm-charts.js - ZoomCharts helpers for the LogicMonitor custom widget SDK (lm-sdk.js).
+ * lm-charts.js - Apache ECharts helpers for the LogicMonitor custom widget SDK (lm-sdk.js).
  *
  * Optional add-on: load it after lm-sdk.js and it adds "lm.charts" to the global lm and to every instance made
  * with lm.create(). Single file, no build step, ES2017, ASCII only (same rules as lm-sdk.js).
@@ -7,16 +7,15 @@
  *   var graph = await lm.getGraphData(deviceId, ddsId, instanceId, graphId, { start: start, end: end });
  *   await lm.charts.timeChart("chart", lm.charts.fromGraphData(graph));
  *
- * ZoomCharts is the charting library LogicMonitor dashboards already license. The license is read from the
- * portal's LMGlobalData.ZoomChartInfo at runtime and applied to this widget's window before charts are created.
+ * ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned jsDelivr URL. It needs no
+ * license key.
  */
 (function (root) {
 	'use strict';
 
 	var VERSION = '1.0.0';
 
-	// A fixed build, never the CDN's "latest": newer builds can be rejected by the portal's license...
-	var PINNED_ZOOMCHARTS_URL = 'https://cdn.zoomcharts-cloud.com/1/21/23/zoomcharts.js';
+	var PINNED_ECHARTS_URL = 'https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js';
 
 	var DEFAULT_COLORS = ['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#F44336', '#00BCD4', '#795548', '#607D8B', '#CDDC39', '#E91E63'];
 
@@ -44,41 +43,6 @@
 		return n < 1e12 ? n * 1000 : n;
 	}
 
-	/**
-	 * Removes the leftover string concatenation LogicMonitor stores in the ZoomCharts key (for example
-	 * 'abc"+ "def') and any whitespace.
-	 *
-	 * @param {*} raw - Key as stored in LMGlobalData.
-	 * @returns {string} Cleaned key.
-	 */
-	function cleanZoomChartsKey(raw) {
-		return String(raw === null || raw === undefined ? '' : raw).replace(/"\s*\+\s*"/g, '').replace(/\s+/g, '');
-	}
-
-	/**
-	 * Parses a ZoomCharts license name such as "ZCB-abc123: SDK for *.logicmonitor.com; upgrades until: 2026-12-12".
-	 * The third character is the license type. For type "B" the library compares the trailing date with today and
-	 * shows an "expired" banner after it; for types "F" and "O" it rejects library builds released after the date.
-	 *
-	 * @param {string} license - License name.
-	 * @param {Date} [now] - Current date (for tests).
-	 * @returns {{id: string, type: string, date: string|null, domain: string|null, expired: boolean, buildCutoff: string|null}} License details.
-	 */
-	function parseZoomChartsLicense(license, now) {
-		var s = String(license || '');
-		var date = (s.match(/(\d{4}-\d{2}-\d{2})\s*$/) || [])[1] || null;
-		var type = s.charAt(2) || '';
-		var today = (now || new Date()).toISOString().slice(0, 10);
-		return {
-			id: s.indexOf(':') > 0 ? s.slice(0, s.indexOf(':')) : s,
-			type: type,
-			date: date,
-			domain: (s.match(/\*\.([A-Za-z0-9.-]+)/) || [])[1] || null,
-			expired: type === 'B' && !!date && date < today,
-			buildCutoff: type === 'F' || type === 'O' ? date : null
-		};
-	}
-
 	function isPlainObject(value) {
 		return !!value && typeof value === 'object' && Object.prototype.toString.call(value) === '[object Object]' &&
 			(Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -87,7 +51,7 @@
 	/**
 	 * Deep-merges plain objects. Arrays, DOM elements and other values from the source replace the target's.
 	 *
-	 * @param {object} target - Base settings (not modified).
+	 * @param {object} target - Base options (not modified).
 	 * @param {object} source - Overrides.
 	 * @returns {object} Merged copy.
 	 */
@@ -150,7 +114,7 @@
 	// Adapters (pure)...
 
 	/**
-	 * Normalizes lm.getGraphData output (or a graph widget's data) into series and ZoomCharts value rows.
+	 * Normalizes lm.getGraphData output (or a graph widget's data) into series and value rows.
 	 *
 	 * @param {object} graph - Response with timestamps and lines[].
 	 * @param {object} [opts] - includeHidden (default false) keeps lines with visible:false.
@@ -338,156 +302,151 @@
 	}
 
 	// ------------------------------------------------------------
-	// ZoomCharts settings builders (pure)...
+	// ECharts option builders (pure)...
 
 	function colorAt(color, i) {
 		return color || DEFAULT_COLORS[i % DEFAULT_COLORS.length];
 	}
 
-	// Converts "#RRGGBB" to a translucent rgba() fill for area series; other color strings are used as given...
-	function translucent(color, alpha) {
-		var m = /^#([0-9a-f]{6})$/i.exec(String(color));
-		if (!m) return color;
-		var n = parseInt(m[1], 16);
-		return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + alpha + ')';
-	}
-
 	/**
-	 * Builds TimeChart settings from normalized series.
+	 * Builds an ECharts time series option from normalized series.
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
-	 * @param {object} [opts] - type ('line' or 'columns'), area (fill every series), aggregation ('avg' default), height, title.
-	 * @returns {object} TimeChart settings (without container).
+	 * @param {object} [opts] - type ('line' default or 'bar'), area (fill every series), title (value axis name),
+	 *   zoom (false hides the zoom slider and wheel zoom).
+	 * @returns {object} ECharts option.
 	 */
-	function timeChartSettings(normalized, opts) {
+	function timeChartOption(normalized, opts) {
 		var o = opts || {};
 		var n = normalized || {};
 		var values = n.values || [];
-		var now = Date.now();
-		var from = n.from || (values.length ? values[0][0] : now - 3600000);
-		var last = values.length ? values[values.length - 1][0] : now;
-		// ZoomCharts treats "to" as exclusive and rejects rows at or after it...
-		var to = Math.max(n.to || last, last) + 1;
-		var settings = {
-			data: {
-				units: ['s', 'm', 'h', 'd'],
-				preloaded: { values: values, unit: 's', from: from, to: to, dataLimitFrom: from, dataLimitTo: to }
-			},
-			series: (n.series || []).map(function (s, i) {
+		var list = n.series || [];
+		var zoom = o.zoom !== false;
+		var xAxis = { type: 'time' };
+		if (n.from) xAxis.min = n.from;
+		if (n.to) xAxis.max = n.to;
+		var yAxis = { type: 'value' };
+		if (o.title || n.unit) yAxis.name = o.title || n.unit;
+		return {
+			tooltip: { trigger: 'axis' },
+			legend: { show: list.length > 0, type: 'scroll', top: 0 },
+			grid: { top: 40, right: 24, bottom: zoom ? 64 : 32, left: 56 },
+			xAxis: xAxis,
+			yAxis: yAxis,
+			dataZoom: zoom ? [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8 }] : [],
+			series: list.map(function (s, i) {
 				var color = colorAt(s.color, i);
-				var filled = o.area || s.type === 'area' || s.type === 'stack';
 				var series = {
 					id: 'series' + i,
-					type: o.type || 'line',
 					name: s.name,
-					data: { index: i + 1, aggregation: o.aggregation || 'avg' },
-					style: { lineColor: color, lineWidth: 2 }
+					type: o.type === 'bar' ? 'bar' : 'line',
+					data: values.map(function (row) { return [row[0], row[i + 1]]; }),
+					itemStyle: { color: color }
 				};
-				if (series.type === 'columns') series.style = { fillColor: color };
-				else if (filled) series.style.fillColor = translucent(color, 0.35);
+				if (series.type === 'line') {
+					series.showSymbol = false;
+					series.connectNulls = false;
+					series.lineStyle = { color: color, width: 2 };
+					if (o.area || s.type === 'area' || s.type === 'stack') series.areaStyle = { opacity: 0.35 };
+				}
 				if (s.type === 'stack') series.stack = 'stack';
 				return series;
-			}),
-			legend: { enabled: (n.series || []).length > 0 }
+			})
 		};
-		if (n.unit || o.title) settings.valueAxis = { primary: { title: o.title || n.unit } };
-		if (o.height) settings.area = { height: o.height };
-		return settings;
 	}
 
 	/**
-	 * Builds PieChart settings from slices.
+	 * Builds an ECharts pie option from slices.
 	 *
 	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
-	 * @param {object} [opts] - height.
-	 * @returns {object} PieChart settings (without container).
+	 * @param {object} [opts] - donut (true for a ring).
+	 * @returns {object} ECharts option.
 	 */
-	function pieChartSettings(slices, opts) {
+	function pieChartOption(slices, opts) {
 		var o = opts || {};
 		var list = Array.isArray(slices) ? slices : (slices && slices.slices) || [];
-		var settings = {
-			data: {
-				preloaded: {
-					subvalues: list.map(function (s, i) {
-						return { id: String(s.id), name: s.name, value: s.value, style: { expandable: false, fillColor: colorAt(s.color, i) } };
-					})
-				}
-			},
-			legend: { enabled: true }
-		};
-		if (o.height) settings.area = { height: o.height };
-		return settings;
-	}
-
-	/**
-	 * Builds FacetChart (column chart) settings from categories.
-	 *
-	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
-	 * @param {object} [opts] - name (series name, default "Value"), color, type ('columns' default or 'line'), height.
-	 * @returns {object} FacetChart settings (without container).
-	 */
-	function facetChartSettings(categories, opts) {
-		var o = opts || {};
-		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
-		var type = o.type || 'columns';
-		var color = o.color || colorAt(list.length && list[0].color, 0);
-		var settings = {
-			data: {
-				preloaded: {
-					subvalues: list.map(function (c) { return { id: String(c.id), name: c.name, value: c.value }; })
-				}
-			},
+		return {
+			tooltip: { trigger: 'item' },
+			legend: { type: 'scroll', bottom: 0 },
 			series: [{
-				id: 'series0',
-				type: type,
-				name: o.name || 'Value',
-				data: { field: 'value' },
-				style: type === 'columns' ? { fillColor: color } : { lineColor: color, lineWidth: 2 }
+				type: 'pie',
+				radius: o.donut ? ['45%', '70%'] : '70%',
+				center: ['50%', '45%'],
+				data: list.map(function (s, i) {
+					return { id: String(s.id), name: s.name, value: s.value, itemStyle: { color: colorAt(s.color, i) } };
+				})
 			}]
 		};
-		if (o.height) settings.area = { height: o.height };
-		return settings;
 	}
 
 	/**
-	 * Builds NetChart settings from nodes and links. Node colors come from node.color, then node.status
-	 * (any value lm.getStatusColor accepts), then a default.
+	 * Builds an ECharts bar option from categories. Each bar uses its category's color when it has one.
+	 *
+	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
+	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal.
+	 * @returns {object} ECharts option.
+	 */
+	function barChartOption(categories, opts) {
+		var o = opts || {};
+		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
+		var categoryAxis = { type: 'category', data: list.map(function (c) { return c.name; }) };
+		var valueAxis = { type: 'value' };
+		return {
+			tooltip: { trigger: 'axis' },
+			grid: { top: 24, right: 24, bottom: 32, left: o.horizontal ? 96 : 56 },
+			xAxis: o.horizontal ? valueAxis : categoryAxis,
+			yAxis: o.horizontal ? categoryAxis : valueAxis,
+			series: [{
+				id: 'series0',
+				type: 'bar',
+				name: o.name || 'Value',
+				data: list.map(function (c) {
+					return { value: c.value, itemStyle: { color: o.color || c.color || DEFAULT_COLORS[0] } };
+				})
+			}]
+		};
+	}
+
+	/**
+	 * Builds an ECharts graph (network diagram) option from nodes and links. Node colors come from node.color, then
+	 * node.status (any value lm.getStatusColor accepts), then a default.
 	 *
 	 * @param {{nodes: Array<object>, links: Array<object>}} network - nodes ({ id, label|name, color, status, radius })
 	 *   and links ({ id, from, to, label, color }).
-	 * @param {object} [opts] - statusColor function (status, fallback), defaultColor, height.
-	 * @returns {object} NetChart settings (without container).
+	 * @param {object} [opts] - layout ('force' default or 'circular'), statusColor function (status, fallback), defaultColor.
+	 * @returns {object} ECharts option.
 	 */
-	function netChartSettings(network, opts) {
+	function networkChartOption(network, opts) {
 		var o = opts || {};
 		var net = network || {};
 		var fallback = o.defaultColor || '#9E9E9E';
 		var statusColor = o.statusColor || function () { return null; };
-		var settings = {
-			data: {
-				preloaded: {
-					nodes: (net.nodes || []).map(function (node) {
-						var style = {
-							label: String(node.label !== undefined ? node.label : (node.name !== undefined ? node.name : node.id)),
-							fillColor: node.color || statusColor(node.status, null) || fallback
-						};
-						if (node.radius) style.radius = node.radius;
-						return { id: String(node.id), style: style };
-					}),
-					links: (net.links || []).map(function (link) {
-						var out = { id: String(link.id !== undefined ? link.id : link.from + '-' + link.to), from: String(link.from), to: String(link.to) };
-						var style = {};
-						if (link.label !== undefined) style.label = String(link.label);
-						if (link.color) style.fillColor = link.color;
-						if (Object.keys(style).length) out.style = style;
-						return out;
-					})
-				}
-			},
-			interaction: { selection: { lockNodesOnMove: false } }
+		var layout = o.layout || 'force';
+		var series = {
+			type: 'graph',
+			layout: layout,
+			roam: true,
+			draggable: true,
+			label: { show: true, position: 'right' },
+			data: (net.nodes || []).map(function (node) {
+				return {
+					id: String(node.id),
+					name: String(node.label !== undefined ? node.label : (node.name !== undefined ? node.name : node.id)),
+					symbolSize: node.radius ? node.radius * 2 : 24,
+					itemStyle: { color: node.color || statusColor(node.status, null) || fallback }
+				};
+			}),
+			links: (net.links || []).map(function (link) {
+				var out = { source: String(link.from), target: String(link.to) };
+				if (link.id !== undefined) out.id = String(link.id);
+				if (link.label !== undefined) out.label = { show: true, formatter: String(link.label) };
+				if (link.color) out.lineStyle = { color: link.color };
+				return out;
+			}),
+			lineStyle: { width: 2, opacity: 0.8 }
 		};
-		if (o.height) settings.area = { height: o.height };
-		return settings;
+		if (layout === 'force') series.force = { repulsion: 200, edgeLength: 90 };
+		return { tooltip: {}, series: [series] };
 	}
 
 	// ------------------------------------------------------------
@@ -502,24 +461,20 @@
 	function createCharts(lm) {
 		var cfg = { window: null, src: '' };
 		var loadPromise = null;
-		var licenseWarned = false;
-		var expiredWarned = false;
 
 		var charts = {
 			version: VERSION,
-			PINNED_ZOOMCHARTS_URL: PINNED_ZOOMCHARTS_URL,
-			cleanZoomChartsKey: cleanZoomChartsKey,
-			parseZoomChartsLicense: parseZoomChartsLicense,
+			PINNED_ECHARTS_URL: PINNED_ECHARTS_URL,
 			fromGraphData: fromGraphData,
 			fromInstanceData: fromInstanceData,
 			fromWidgetData: fromWidgetData,
 			toCategories: toCategories,
 			toSlices: toSlices,
-			timeChartSettings: timeChartSettings,
-			pieChartSettings: pieChartSettings,
-			facetChartSettings: facetChartSettings,
-			netChartSettings: function (network, opts) {
-				return netChartSettings(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
+			timeChartOption: timeChartOption,
+			pieChartOption: pieChartOption,
+			barChartOption: barChartOption,
+			networkChartOption: function (network, opts) {
+				return networkChartOption(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
 			}
 		};
 
@@ -531,10 +486,14 @@
 			return new lm.LMError(message, { cause: cause });
 		}
 
+		function loaded(w) {
+			return !!(w.echarts && typeof w.echarts.init === 'function');
+		}
+
 		/**
 		 * Updates the charts settings and returns lm.charts.
 		 *
-		 * @param {object} options - window (replacement window, mainly for tests) and src (ZoomCharts URL to try first).
+		 * @param {object} options - window (replacement window, mainly for tests) and src (ECharts URL to try first).
 		 * @returns {object} lm.charts.
 		 */
 		charts.configure = function (options) {
@@ -543,56 +502,6 @@
 			if (o.src !== undefined) cfg.src = o.src || '';
 			return charts;
 		};
-
-		/**
-		 * Returns details of the portal's ZoomCharts license without the key.
-		 *
-		 * @returns {object|null} { license, id, type, date, domain, expired, buildCutoff, coversHost, keyLength }, or null when missing.
-		 */
-		charts.zoomChartsLicense = function () {
-			var license = lm.context.globalData('ZoomChartInfo.ZoomChartsLicense', null);
-			var key = lm.context.globalData('ZoomChartInfo.ZoomChartsLicenseKey', null);
-			if (!license || !key) return null;
-			var info = parseZoomChartsLicense(license);
-			var host = String(lm.context.portal() || '').toLowerCase();
-			info.license = license;
-			info.keyLength = cleanZoomChartsKey(key).length;
-			info.coversHost = info.domain ? (host === info.domain.toLowerCase() || host.slice(-(info.domain.length + 1)) === '.' + info.domain.toLowerCase()) : null;
-			return info;
-		};
-
-		// Sets the license globals ZoomCharts reads each time a chart is created...
-		function applyLicense(w, o) {
-			var license = o.license || lm.context.globalData('ZoomChartInfo.ZoomChartsLicense', null);
-			var key = o.licenseKey || lm.context.globalData('ZoomChartInfo.ZoomChartsLicenseKey', null);
-			if (!license || !key) {
-				if (!licenseWarned) lm.warn('ZoomCharts license not found in LMGlobalData.ZoomChartInfo; charts will be covered by a "License key required" overlay.');
-				licenseWarned = true;
-				return;
-			}
-			w.ZoomChartsLicense = license;
-			w.ZoomChartsLicenseKey = cleanZoomChartsKey(key);
-			var info = parseZoomChartsLicense(license);
-			if (info.expired && !expiredWarned) {
-				lm.warn('ZoomCharts license ' + info.id + ' ended on ' + info.date + '; charts will show an expired-license banner.');
-				expiredWarned = true;
-			}
-		}
-
-		// Finds a ZoomCharts script URL loaded by the dashboard page, if it loads one as a separate file...
-		function portalZoomChartsUrl() {
-			var doc = lm.context.parentDocument();
-			if (!doc) return '';
-			try {
-				var scripts = doc.querySelectorAll('script[src]');
-				for (var i = 0; i < scripts.length; i++) {
-					if (/zoomcharts[^/]*\.js(\?|$)/i.test(scripts[i].src)) return scripts[i].src;
-				}
-			} catch (e) {
-				/* parent unreadable... */
-			}
-			return '';
-		}
 
 		function loadScript(w, src) {
 			return new Promise(function (resolve, reject) {
@@ -606,18 +515,17 @@
 		}
 
 		/**
-		 * Loads ZoomCharts into this widget's window (once) and applies the portal's license.
+		 * Loads ECharts into this widget's window once.
 		 *
-		 * @param {object} [opts] - src (URL to try first), license and licenseKey (overrides).
-		 * @returns {Promise<object>} The ZoomCharts namespace (TimeChart, PieChart, FacetChart, NetChart, ...).
+		 * @param {object} [opts] - src (URL to try first).
+		 * @returns {Promise<object>} The echarts namespace.
 		 */
-		charts.loadZoomCharts = function (opts) {
+		charts.loadECharts = function (opts) {
 			var o = opts || {};
 			var w = win();
-			applyLicense(w, o);
-			if (w.ZoomCharts && w.ZoomCharts.TimeChart) return Promise.resolve(w.ZoomCharts);
+			if (loaded(w)) return Promise.resolve(w.echarts);
 			if (loadPromise) return loadPromise;
-			var sources = [o.src, cfg.src, portalZoomChartsUrl(), PINNED_ZOOMCHARTS_URL].filter(function (src, i, all) {
+			var sources = [o.src, cfg.src, PINNED_ECHARTS_URL].filter(function (src, i, all) {
 				return src && all.indexOf(src) === i;
 			});
 			var errors = [];
@@ -625,11 +533,11 @@
 				return chain.then(function (ns) {
 					if (ns) return ns;
 					return loadScript(w, src).then(function () {
-						if (w.ZoomCharts && w.ZoomCharts.TimeChart) {
-							lm.debug('Loaded ZoomCharts ' + (w.ZoomCharts.PackageInfo ? w.ZoomCharts.PackageInfo.Version : '') + ' from ' + src);
-							return w.ZoomCharts;
+						if (loaded(w)) {
+							lm.debug('Loaded ECharts ' + (w.echarts.version || '') + ' from ' + src);
+							return w.echarts;
 						}
-						errors.push(src + ' loaded but did not define ZoomCharts');
+						errors.push(src + ' loaded but did not define echarts');
 						return null;
 					}, function (e) {
 						errors.push(e.message);
@@ -639,7 +547,7 @@
 			}, Promise.resolve(null)).then(function (ns) {
 				if (ns) return ns;
 				loadPromise = null;
-				throw fail('Could not load ZoomCharts (' + errors.join('; ') + '). Check the portal\'s Content Security Policy and network access to the ZoomCharts CDN.');
+				throw fail('Could not load ECharts (' + errors.join('; ') + '). Check the portal\'s Content Security Policy and network access to cdn.jsdelivr.net.');
 			});
 			return loadPromise;
 		};
@@ -651,100 +559,87 @@
 		}
 
 		/**
-		 * Creates a ZoomCharts chart and returns a handle. update(data) rebuilds the chart in place, so handle.chart
-		 * changes after an update.
+		 * Creates an ECharts chart in a container and returns a handle with update(data) and destroy().
 		 */
-		async function render(typeName, build, container, data, opts) {
+		async function render(build, container, data, opts) {
 			var o = opts || {};
 			var el = resolveContainer(container);
-			var ns = await charts.loadZoomCharts(o.loader);
-			var Ctor = ns[typeName];
-			if (typeof Ctor !== 'function') throw fail('This ZoomCharts build has no ' + typeName + '.');
+			var echarts = await charts.loadECharts(o.loader);
+			var existing = echarts.getInstanceByDom ? echarts.getInstanceByDom(el) : null;
+			if (existing) existing.dispose();
+			el.textContent = '';
+			var chart = echarts.init(el, o.theme || null, { renderer: o.renderer || 'canvas' });
 			var stopObserving = function () {};
-			var handle = { chart: null };
 
-			// ZoomCharts throws from remove() for charts it blocked (for example with a license overlay)...
-			function removeChart() {
-				if (!handle.chart) return;
-				try {
-					handle.chart.remove();
-				} catch (e) {
-					lm.debug('ZoomCharts remove() failed: ' + e.message);
-				}
-				handle.chart = null;
+			function option(input) {
+				return deepMerge(build(input, o), o.echarts || {});
 			}
 
-			function create(input) {
-				var settings = deepMerge(build(input, o), o.zoomcharts || {});
-				settings.container = el;
-				el.textContent = '';
-				handle.chart = new Ctor(settings);
-				return handle;
-			}
-
+			var handle = { chart: chart };
 			handle.update = function (input) {
-				removeChart();
-				return create(input);
+				if (handle.chart) handle.chart.setOption(option(input), { notMerge: true });
+				return handle;
 			};
 			handle.destroy = function () {
 				stopObserving();
-				removeChart();
+				if (handle.chart && !(handle.chart.isDisposed && handle.chart.isDisposed())) handle.chart.dispose();
+				handle.chart = null;
 			};
-			create(data);
+			chart.setOption(option(data));
 			if (o.autoResize !== false) {
 				stopObserving = lm.context.observeSize(function () {
-					if (handle.chart) handle.chart.updateSize();
+					if (handle.chart) handle.chart.resize();
 				}, el);
 			}
 			return handle;
 		}
 
 		/**
-		 * Draws a TimeChart from normalized series (fromGraphData / fromInstanceData).
+		 * Draws a time series chart from normalized series (fromGraphData / fromInstanceData).
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {object} series - Normalized series.
-		 * @param {object} [opts] - timeChartSettings options, zoomcharts (settings overrides), autoResize, loader.
+		 * @param {object} [opts] - timeChartOption options, echarts (option overrides), theme, renderer, autoResize, loader.
 		 * @returns {Promise<{chart: object, update: Function, destroy: Function}>} Chart handle.
 		 */
 		charts.timeChart = function (container, series, opts) {
-			return render('TimeChart', timeChartSettings, container, series, opts);
+			return render(timeChartOption, container, series, opts);
 		};
 
 		/**
-		 * Draws a PieChart from slices (toSlices or fromWidgetData's { slices }).
+		 * Draws a pie chart from slices (toSlices or fromWidgetData's { slices }).
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {Array|object} slices - Slices.
-		 * @param {object} [opts] - pieChartSettings options, zoomcharts, autoResize, loader.
+		 * @param {object} [opts] - pieChartOption options, echarts, theme, renderer, autoResize, loader.
 		 * @returns {Promise<object>} Chart handle.
 		 */
 		charts.pieChart = function (container, slices, opts) {
-			return render('PieChart', pieChartSettings, container, slices, opts);
+			return render(pieChartOption, container, slices, opts);
 		};
 
 		/**
-		 * Draws a FacetChart (columns) from categories (toCategories or fromWidgetData's { categories }).
+		 * Draws a bar chart from categories (toCategories or fromWidgetData's { categories }).
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {Array|object} categories - Categories.
-		 * @param {object} [opts] - facetChartSettings options, zoomcharts, autoResize, loader.
+		 * @param {object} [opts] - barChartOption options, echarts, theme, renderer, autoResize, loader.
 		 * @returns {Promise<object>} Chart handle.
 		 */
-		charts.facetChart = function (container, categories, opts) {
-			return render('FacetChart', facetChartSettings, container, categories, opts);
+		charts.barChart = function (container, categories, opts) {
+			return render(barChartOption, container, categories, opts);
 		};
 
 		/**
-		 * Draws a NetChart from { nodes, links }. Nodes are colored by node.color or node.status (lm.getStatusColor).
+		 * Draws a network diagram from { nodes, links }. Nodes are colored by node.color or node.status (lm.getStatusColor).
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {{nodes: Array, links: Array}} network - Nodes and links.
-		 * @param {object} [opts] - netChartSettings options, zoomcharts, autoResize, loader.
+		 * @param {object} [opts] - networkChartOption options, echarts, theme, renderer, autoResize, loader.
 		 * @returns {Promise<object>} Chart handle.
 		 */
-		charts.netChart = function (container, network, opts) {
-			return render('NetChart', charts.netChartSettings, container, network, opts);
+		charts.networkChart = function (container, network, opts) {
+			return render(charts.networkChartOption, container, network, opts);
 		};
 
 		return charts;
@@ -771,18 +666,16 @@
 	var api = {
 		install: install,
 		version: VERSION,
-		PINNED_ZOOMCHARTS_URL: PINNED_ZOOMCHARTS_URL,
-		cleanZoomChartsKey: cleanZoomChartsKey,
-		parseZoomChartsLicense: parseZoomChartsLicense,
+		PINNED_ECHARTS_URL: PINNED_ECHARTS_URL,
 		fromGraphData: fromGraphData,
 		fromInstanceData: fromInstanceData,
 		fromWidgetData: fromWidgetData,
 		toCategories: toCategories,
 		toSlices: toSlices,
-		timeChartSettings: timeChartSettings,
-		pieChartSettings: pieChartSettings,
-		facetChartSettings: facetChartSettings,
-		netChartSettings: netChartSettings
+		timeChartOption: timeChartOption,
+		pieChartOption: pieChartOption,
+		barChartOption: barChartOption,
+		networkChartOption: networkChartOption
 	};
 
 	if (root && root.lm) install(root.lm);

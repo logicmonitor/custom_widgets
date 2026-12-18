@@ -2,7 +2,7 @@
 
 // Unit tests for lm-charts.js. Run with: node --test sdk/test
 // Fixtures follow LogicMonitor's documented response shapes; replace them with sanitized dumps from
-// examples/chart-engine-probe.html when available.
+// examples/chart-data-probe.html when available.
 const test = require('node:test');
 const assert = require('node:assert');
 const lmDefault = require('../lm-sdk.js');
@@ -11,19 +11,17 @@ const graphData = require('./fixtures/graph-data.json');
 const instanceData = require('./fixtures/instance-data.json');
 const widgetData = require('./fixtures/widget-data.json');
 
-const FAKE_LICENSE = 'ZCB-test12345: SDK for *.logicmonitor.com; upgrades until: 2026-12-12';
-const FAKE_KEY_RAW = 'abc123"+ "def456"+ \n"7890ff';
-
 /**
- * Builds a fake widget window whose parent holds LMGlobalData, and whose document records injected scripts.
+ * Builds a fake widget window whose document records injected scripts, with a ResizeObserver that tests can trigger.
  *
- * @param {object} [opts] - globalData (LMGlobalData), onScript (script element => void, called after append).
- * @returns {{win: object, scripts: Array, elements: object}} Fake window and recorded scripts.
+ * @param {object} [opts] - onScript (script element, window => void, called after append).
+ * @returns {{win: object, scripts: Array, elements: object, observers: Array}} Fake window, scripts, elements and observers.
  */
 function makeWindow(opts) {
 	const o = opts || {};
 	const scripts = [];
 	const elements = {};
+	const observers = [];
 	const head = {
 		appendChild(el) {
 			scripts.push(el);
@@ -40,39 +38,52 @@ function makeWindow(opts) {
 		},
 		parent: {
 			location: { pathname: '/santaba/uiv4/dashboards/dashboards-1', hostname: 'acme.logicmonitor.com' },
-			LMGlobalData: o.globalData === undefined ? { ZoomChartInfo: { ZoomChartsLicense: FAKE_LICENSE, ZoomChartsLicenseKey: FAKE_KEY_RAW } } : o.globalData,
-			document: { querySelectorAll: () => o.parentScripts || [] }
+			LMGlobalData: {},
+			document: { querySelectorAll: () => [] }
+		},
+		requestAnimationFrame: (cb) => cb(),
+		ResizeObserver: function (callback) {
+			this.callback = callback;
+			this.disconnected = false;
+			this.observe = (el) => { this.element = el; };
+			this.disconnect = () => { this.disconnected = true; };
+			observers.push(this);
 		}
 	};
-	return { win, scripts, elements };
+	return { win, scripts, elements, observers };
 }
 
 /**
- * Creates a stub ZoomCharts namespace whose chart classes record their settings.
+ * Creates a stub echarts namespace whose charts record setOption, resize and dispose calls.
  *
- * @returns {object} Namespace with TimeChart, PieChart, FacetChart, NetChart and a created list.
+ * @returns {object} Namespace with init, getInstanceByDom, version and a created list.
  */
-function stubZoomCharts() {
+function stubECharts() {
 	const created = [];
-	function make(type) {
-		return function Chart(settings) {
-			this.type = type;
-			this.settings = settings;
-			this.removed = false;
-			this.remove = () => { this.removed = true; };
-			this.updateSize = () => this;
-			created.push(this);
-		};
-	}
-	return { TimeChart: make('TimeChart'), PieChart: make('PieChart'), FacetChart: make('FacetChart'), NetChart: make('NetChart'), PackageInfo: { Version: '1.21.23' }, created };
+	return {
+		version: '6.1.0',
+		created,
+		init(el, theme, opts) {
+			const chart = {
+				el, theme, opts, calls: [], resized: 0, disposed: false,
+				setOption(option, flags) { this.calls.push({ option, flags }); },
+				resize() { this.resized++; },
+				dispose() { this.disposed = true; },
+				isDisposed() { return this.disposed; }
+			};
+			created.push(chart);
+			return chart;
+		},
+		getInstanceByDom(el) {
+			return created.find((c) => c.el === el && !c.disposed) || null;
+		}
+	};
 }
 
 function makeLM(win) {
-	const warnings = [];
-	const lm = lmDefault.create({ window: win, logLevel: 'warn' });
-	lm.logger.addTransport((entry) => { if (entry.level === 'warn') warnings.push(entry.msg); });
+	const lm = lmDefault.create({ window: win, logLevel: 'silent' });
 	lm.charts.configure({ window: win });
-	return { lm, warnings };
+	return lm;
 }
 
 test('lm.charts is installed on the default instance and on lm.create() instances', () => {
@@ -81,21 +92,6 @@ test('lm.charts is installed on the default instance and on lm.create() instance
 	assert.ok(other.charts);
 	assert.notStrictEqual(other.charts, lmDefault.charts);
 	assert.ok(other.create({ logLevel: 'silent' }).charts);
-});
-
-test('cleanZoomChartsKey removes leftover string concatenation and whitespace', () => {
-	assert.strictEqual(charts.cleanZoomChartsKey(FAKE_KEY_RAW), 'abc123def4567890ff');
-	assert.strictEqual(charts.cleanZoomChartsKey(' abc '), 'abc');
-	assert.strictEqual(charts.cleanZoomChartsKey(null), '');
-});
-
-test('parseZoomChartsLicense reads type, date, domain and expiry', () => {
-	const before = charts.parseZoomChartsLicense(FAKE_LICENSE, new Date('2026-12-01T00:00:00Z'));
-	assert.deepStrictEqual(before, { id: 'ZCB-test12345', type: 'B', date: '2026-12-12', domain: 'logicmonitor.com', expired: false, buildCutoff: null });
-	assert.strictEqual(charts.parseZoomChartsLicense(FAKE_LICENSE, new Date('2026-12-18T00:00:00Z')).expired, true);
-	const f = charts.parseZoomChartsLicense('ZCF-x: SDK; upgrades until: 2026-01-01', new Date('2027-01-01T00:00:00Z'));
-	assert.strictEqual(f.expired, false);
-	assert.strictEqual(f.buildCutoff, '2026-01-01');
 });
 
 test('fromGraphData builds rows, skips hidden lines and maps missing values to null', () => {
@@ -160,144 +156,178 @@ test('fromWidgetData dispatches by widget type', () => {
 	assert.throws(() => charts.fromWidgetData(widgetData.unsupported), (e) => e.name === 'LMError' && /Unsupported widget data type: alert/.test(e.message));
 });
 
-test('timeChartSettings maps series to value indexes, colors, fills and stacks', () => {
+test('timeChartOption builds [t, v] pairs with null gaps, colors, fills, stacks and zoom', () => {
 	const n = charts.fromGraphData(graphData);
 	n.series[1].type = 'stack';
-	const s = charts.timeChartSettings(n, { height: 250 });
-	assert.deepStrictEqual(s.data.preloaded, { values: n.values, unit: 's', from: n.from, to: n.to + 1, dataLimitFrom: n.from, dataLimitTo: n.to + 1 });
-	assert.deepStrictEqual(s.series[0].data, { index: 1, aggregation: 'avg' });
-	assert.strictEqual(s.series[0].style.lineColor, '#2196F3');
-	assert.strictEqual(s.series[0].style.fillColor, 'rgba(33,150,243,0.35)');
-	assert.strictEqual(s.series[1].stack, 'stack');
-	assert.deepStrictEqual(s.area, { height: 250 });
-	assert.strictEqual(s.valueAxis.primary.title, 'bps');
-	const columns = charts.timeChartSettings(n, { type: 'columns' });
-	assert.deepStrictEqual(columns.series[0].style, { fillColor: '#2196F3' });
+	const opt = charts.timeChartOption(n);
+	assert.deepStrictEqual(opt.xAxis, { type: 'time', min: n.from, max: n.to });
+	assert.strictEqual(opt.yAxis.name, 'bps');
+	assert.strictEqual(opt.series.length, 2);
+	const [inbound, outbound] = opt.series;
+	assert.strictEqual(inbound.type, 'line');
+	assert.strictEqual(inbound.name, 'Inbound');
+	assert.strictEqual(inbound.connectNulls, false);
+	assert.deepStrictEqual(inbound.data[2], [1700000120000, null]);
+	assert.deepStrictEqual(outbound.data[1], [1700000060000, null]);
+	assert.strictEqual(inbound.data.length, n.values.length);
+	assert.strictEqual(inbound.itemStyle.color, n.series[0].color || '#2196F3');
+	assert.ok(inbound.areaStyle);
+	assert.strictEqual(inbound.stack, undefined);
+	assert.strictEqual(outbound.stack, 'stack');
+	assert.ok(outbound.areaStyle);
+	assert.deepStrictEqual(opt.dataZoom.map((z) => z.type), ['inside', 'slider']);
+	assert.strictEqual(opt.tooltip.trigger, 'axis');
+
+	const bars = charts.timeChartOption(n, { type: 'bar', zoom: false, title: 'Bits' });
+	assert.strictEqual(bars.series[0].type, 'bar');
+	assert.strictEqual(bars.series[0].areaStyle, undefined);
+	assert.deepStrictEqual(bars.dataZoom, []);
+	assert.strictEqual(bars.yAxis.name, 'Bits');
+
+	const plain = charts.timeChartOption({ series: [{ name: 'A', type: 'line' }], values: [[1, 2]] });
+	assert.strictEqual(plain.series[0].areaStyle, undefined);
+	assert.strictEqual(plain.series[0].itemStyle.color, '#2196F3');
+	assert.ok(charts.timeChartOption({ series: [{ name: 'A', type: 'line' }], values: [] }, { area: true }).series[0].areaStyle);
+	assert.deepStrictEqual(charts.timeChartOption(null).series, []);
 });
 
-test('pie, facet and net settings use ZoomCharts preloaded data shapes', () => {
-	const pie = charts.pieChartSettings(charts.fromWidgetData(widgetData.pieChart));
-	assert.deepStrictEqual(pie.data.preloaded.subvalues[0], { id: 'Critical', name: 'Critical', value: 3, style: { expandable: false, fillColor: '#DA331A' } });
-	const facet = charts.facetChartSettings([{ id: 'a', name: 'A', value: 1 }], { name: 'Avg', color: '#111111' });
-	assert.deepStrictEqual(facet.data.preloaded.subvalues, [{ id: 'a', name: 'A', value: 1 }]);
-	assert.deepStrictEqual(facet.series[0], { id: 'series0', type: 'columns', name: 'Avg', data: { field: 'value' }, style: { fillColor: '#111111' } });
-	const net = lmDefault.charts.netChartSettings({
-		nodes: [{ id: 1, name: 'core', status: 'critical' }, { id: 2, label: 'edge', color: '#abcdef' }, { id: 3 }],
-		links: [{ from: 1, to: 2, label: 'uplink' }]
+test('pieChartOption and barChartOption map slices and categories with per-item colors', () => {
+	const pie = charts.pieChartOption(charts.fromWidgetData(widgetData.pieChart));
+	assert.strictEqual(pie.series[0].type, 'pie');
+	assert.deepStrictEqual(pie.series[0].data[0], { id: 'Critical', name: 'Critical', value: 3, itemStyle: { color: '#DA331A' } });
+	assert.strictEqual(pie.series[0].radius, '70%');
+	assert.deepStrictEqual(charts.pieChartOption([], { donut: true }).series[0].radius, ['45%', '70%']);
+
+	const categories = [{ id: 'a', name: 'A', value: 1, color: '#DA331A' }, { id: 'b', name: 'B', value: 2, color: null }];
+	const bar = charts.barChartOption(categories, { name: 'Avg' });
+	assert.deepStrictEqual(bar.xAxis, { type: 'category', data: ['A', 'B'] });
+	assert.deepStrictEqual(bar.yAxis, { type: 'value' });
+	assert.strictEqual(bar.series[0].name, 'Avg');
+	assert.deepStrictEqual(bar.series[0].data, [{ value: 1, itemStyle: { color: '#DA331A' } }, { value: 2, itemStyle: { color: '#2196F3' } }]);
+	const horizontal = charts.barChartOption({ categories }, { horizontal: true, color: '#111111' });
+	assert.deepStrictEqual(horizontal.yAxis.data, ['A', 'B']);
+	assert.strictEqual(horizontal.xAxis.type, 'value');
+	assert.deepStrictEqual(horizontal.series[0].data.map((d) => d.itemStyle.color), ['#111111', '#111111']);
+});
+
+test('networkChartOption builds graph nodes and links, coloring nodes by status', () => {
+	const opt = lmDefault.charts.networkChartOption({
+		nodes: [{ id: 1, name: 'core', status: 'critical', radius: 20 }, { id: 2, label: 'edge', color: '#abcdef' }, { id: 3 }],
+		links: [{ from: 1, to: 2, label: 'uplink', color: '#222222' }, { id: 'l2', from: 2, to: 3 }]
 	});
-	assert.deepStrictEqual(net.data.preloaded.nodes.map((x) => [x.id, x.style.label, x.style.fillColor]), [['1', 'core', '#DA331A'], ['2', 'edge', '#abcdef'], ['3', '3', '#9E9E9E']]);
-	assert.deepStrictEqual(net.data.preloaded.links, [{ id: '1-2', from: '1', to: '2', style: { label: 'uplink' } }]);
+	const series = opt.series[0];
+	assert.strictEqual(series.type, 'graph');
+	assert.strictEqual(series.layout, 'force');
+	assert.strictEqual(series.roam, true);
+	assert.deepStrictEqual(series.data.map((x) => [x.id, x.name, x.symbolSize, x.itemStyle.color]), [
+		['1', 'core', 40, '#DA331A'], ['2', 'edge', 24, '#abcdef'], ['3', '3', 24, '#9E9E9E']
+	]);
+	assert.deepStrictEqual(series.links, [
+		{ source: '1', target: '2', label: { show: true, formatter: 'uplink' }, lineStyle: { color: '#222222' } },
+		{ source: '2', target: '3', id: 'l2' }
+	]);
+	const circular = charts.networkChartOption({ nodes: [{ id: 'x', status: 'critical' }] }, { layout: 'circular' });
+	assert.strictEqual(circular.series[0].layout, 'circular');
+	assert.strictEqual(circular.series[0].force, undefined);
+	// Without an SDK instance there is no status lookup, so status falls back to the default color...
+	assert.strictEqual(circular.series[0].data[0].itemStyle.color, '#9E9E9E');
 });
 
-test('loadZoomCharts applies the cleaned license, loads once and shares concurrent calls', async () => {
-	const zc = stubZoomCharts();
-	const { win, scripts } = makeWindow({ onScript: (el, w) => { w.ZoomCharts = zc; el.onload(); } });
-	const { lm } = makeLM(win);
-	const results = await Promise.all([lm.charts.loadZoomCharts(), lm.charts.loadZoomCharts()]);
-	assert.strictEqual(results[0], zc);
-	assert.strictEqual(results[1], zc);
+test('loadECharts loads once and shares concurrent calls', async () => {
+	const ec = stubECharts();
+	const { win, scripts } = makeWindow({ onScript: (el, w) => { w.echarts = ec; el.onload(); } });
+	const lm = makeLM(win);
+	const results = await Promise.all([lm.charts.loadECharts(), lm.charts.loadECharts()]);
+	assert.strictEqual(results[0], ec);
+	assert.strictEqual(results[1], ec);
 	assert.strictEqual(scripts.length, 1);
-	assert.strictEqual(scripts[0].src, charts.PINNED_ZOOMCHARTS_URL);
-	assert.strictEqual(win.ZoomChartsLicense, FAKE_LICENSE);
-	assert.strictEqual(win.ZoomChartsLicenseKey, 'abc123def4567890ff');
-	assert.strictEqual(await lm.charts.loadZoomCharts(), zc);
+	assert.strictEqual(scripts[0].src, charts.PINNED_ECHARTS_URL);
+	assert.strictEqual(await lm.charts.loadECharts(), ec);
 	assert.strictEqual(scripts.length, 1);
 });
 
-test('loadZoomCharts tries the given source first and falls back to the pinned build', async () => {
-	const zc = stubZoomCharts();
+test('loadECharts reuses an echarts global that is already loaded', async () => {
+	const ec = stubECharts();
+	const { win, scripts } = makeWindow();
+	win.echarts = ec;
+	assert.strictEqual(await makeLM(win).charts.loadECharts(), ec);
+	assert.strictEqual(scripts.length, 0);
+});
+
+test('loadECharts tries the given and configured sources first, then falls back to the pinned build', async () => {
+	const ec = stubECharts();
 	const { win, scripts } = makeWindow({
 		onScript: (el, w) => {
 			if (/blocked/.test(el.src)) return el.onerror();
-			w.ZoomCharts = zc;
+			if (/empty/.test(el.src)) return el.onload();
+			w.echarts = ec;
 			el.onload();
 		}
 	});
-	const { lm } = makeLM(win);
-	assert.strictEqual(await lm.charts.loadZoomCharts({ src: 'https://example.com/blocked/zoomcharts.js' }), zc);
-	assert.deepStrictEqual(scripts.map((s) => s.src), ['https://example.com/blocked/zoomcharts.js', charts.PINNED_ZOOMCHARTS_URL]);
+	const lm = makeLM(win);
+	lm.charts.configure({ src: 'https://example.com/empty/echarts.js' });
+	assert.strictEqual(await lm.charts.loadECharts({ src: 'https://example.com/blocked/echarts.js' }), ec);
+	assert.deepStrictEqual(scripts.map((s) => s.src), ['https://example.com/blocked/echarts.js', 'https://example.com/empty/echarts.js', charts.PINNED_ECHARTS_URL]);
 });
 
-test('loadZoomCharts uses the portal page\'s ZoomCharts URL before the pinned build', async () => {
-	const zc = stubZoomCharts();
-	const { win, scripts } = makeWindow({
-		parentScripts: [{ src: 'https://acme.logicmonitor.com/santaba/js/app.js' }, { src: 'https://acme.logicmonitor.com/santaba/lib/zoomcharts.js?v=1' }],
-		onScript: (el, w) => { w.ZoomCharts = zc; el.onload(); }
-	});
-	const { lm } = makeLM(win);
-	await lm.charts.loadZoomCharts();
-	assert.strictEqual(scripts[0].src, 'https://acme.logicmonitor.com/santaba/lib/zoomcharts.js?v=1');
-});
-
-test('loadZoomCharts throws an LMError when every source fails, and can retry', async () => {
+test('loadECharts throws an LMError when every source fails, and can retry', async () => {
 	let fail = true;
-	const zc = stubZoomCharts();
-	const { win, scripts } = makeWindow({ onScript: (el, w) => { if (fail) return el.onerror(); w.ZoomCharts = zc; el.onload(); } });
-	const { lm } = makeLM(win);
-	await assert.rejects(lm.charts.loadZoomCharts(), (e) => e instanceof lmDefault.LMError && /Could not load ZoomCharts/.test(e.message));
+	const ec = stubECharts();
+	const { win, scripts } = makeWindow({ onScript: (el, w) => { if (fail) return el.onerror(); w.echarts = ec; el.onload(); } });
+	const lm = makeLM(win);
+	await assert.rejects(lm.charts.loadECharts(), (e) => e instanceof lmDefault.LMError && /Could not load ECharts \(Failed to load https:\/\/cdn\.jsdelivr\.net/.test(e.message));
 	fail = false;
-	assert.strictEqual(await lm.charts.loadZoomCharts(), zc);
+	assert.strictEqual(await lm.charts.loadECharts(), ec);
 	assert.strictEqual(scripts.length, 2);
 });
 
-test('missing or expired licenses warn once', async () => {
-	const zc = stubZoomCharts();
-	const missing = makeWindow({ globalData: {} });
-	missing.win.ZoomCharts = zc;
-	const a = makeLM(missing.win);
-	await a.lm.charts.loadZoomCharts();
-	await a.lm.charts.loadZoomCharts();
-	assert.strictEqual(a.warnings.filter((w) => /license not found/.test(w)).length, 1);
-	assert.strictEqual(missing.win.ZoomChartsLicense, undefined);
-	assert.strictEqual(a.lm.charts.zoomChartsLicense(), null);
-
-	const expired = makeWindow({ globalData: { ZoomChartInfo: { ZoomChartsLicense: 'ZCB-old: SDK for *.logicmonitor.com; upgrades until: 2000-01-01', ZoomChartsLicenseKey: 'ab' } } });
-	expired.win.ZoomCharts = zc;
-	const b = makeLM(expired.win);
-	await b.lm.charts.loadZoomCharts();
-	await b.lm.charts.loadZoomCharts();
-	assert.strictEqual(b.warnings.filter((w) => /ended on 2000-01-01/.test(w)).length, 1);
-	const info = b.lm.charts.zoomChartsLicense();
-	assert.strictEqual(info.expired, true);
-	assert.strictEqual(info.coversHost, true);
-	assert.strictEqual(info.keyLength, 2);
-});
-
-test('renderers create charts in the container, merge overrides, update and destroy', async () => {
-	const zc = stubZoomCharts();
-	const { win, elements } = makeWindow();
-	win.ZoomCharts = zc;
+test('renderers init charts in the container, merge overrides, update, resize and destroy', async () => {
+	const ec = stubECharts();
+	const { win, elements, observers } = makeWindow();
+	win.echarts = ec;
 	elements.chart = { textContent: 'Loading...' };
-	const { lm } = makeLM(win);
-	const handle = await lm.charts.timeChart('chart', charts.fromGraphData(graphData), { zoomcharts: { legend: { enabled: false }, title: { text: 'T' } } });
-	const first = handle.chart;
-	assert.strictEqual(first.type, 'TimeChart');
-	assert.strictEqual(first.settings.container, elements.chart);
+	const lm = makeLM(win);
+	const handle = await lm.charts.timeChart('chart', charts.fromGraphData(graphData), {
+		theme: 'dark', renderer: 'svg', echarts: { legend: { show: false }, title: { text: 'T' } }
+	});
+	const chart = handle.chart;
+	assert.strictEqual(chart.el, elements.chart);
 	assert.strictEqual(elements.chart.textContent, '');
-	assert.deepStrictEqual(first.settings.legend, { enabled: false });
-	assert.deepStrictEqual(first.settings.title, { text: 'T' });
-	assert.strictEqual(first.settings.series.length, 2);
+	assert.strictEqual(chart.theme, 'dark');
+	assert.deepStrictEqual(chart.opts, { renderer: 'svg' });
+	const first = chart.calls[0].option;
+	assert.strictEqual(first.legend.show, false);
+	assert.strictEqual(first.legend.type, 'scroll');
+	assert.deepStrictEqual(first.title, { text: 'T' });
+	assert.strictEqual(first.series.length, 2);
 
-	handle.update(charts.fromInstanceData(instanceData));
-	assert.ok(first.removed);
-	assert.notStrictEqual(handle.chart, first);
-	assert.strictEqual(handle.chart.settings.series.length, 3);
-	const second = handle.chart;
+	assert.strictEqual(handle.update(charts.fromInstanceData(instanceData)), handle);
+	assert.strictEqual(handle.chart, chart);
+	assert.deepStrictEqual(chart.calls[1].flags, { notMerge: true });
+	assert.strictEqual(chart.calls[1].option.series.length, 3);
+	assert.deepStrictEqual(chart.calls[1].option.title, { text: 'T' });
+
+	assert.strictEqual(observers.length, 1);
+	assert.strictEqual(observers[0].element, elements.chart);
+	observers[0].callback();
+	assert.strictEqual(chart.resized, 1);
+
 	handle.destroy();
-	assert.ok(second.removed);
+	assert.ok(chart.disposed);
+	assert.ok(observers[0].disconnected);
 	assert.strictEqual(handle.chart, null);
+	handle.destroy();
+	handle.update({});
 
-	assert.strictEqual((await lm.charts.pieChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }])).chart.type, 'PieChart');
-	assert.strictEqual((await lm.charts.facetChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }])).chart.type, 'FacetChart');
-	const net = await lm.charts.netChart(elements.chart, { nodes: [{ id: 'n', status: 'warning' }], links: [] });
-	assert.strictEqual(net.chart.settings.data.preloaded.nodes[0].style.fillColor, '#F5CA1E');
-	await assert.rejects(lm.charts.timeChart('nope', {}), /Chart container not found: nope/);
-
-	// A chart ZoomCharts blocked (license overlay) throws from remove(); update and destroy must still work...
-	const blocked = await lm.charts.pieChart(elements.chart, []);
-	blocked.chart.remove = () => { throw new TypeError("Cannot read properties of null (reading 'momentLocale')"); };
-	assert.strictEqual(blocked.update([{ id: 'b', name: 'B', value: 2 }]).chart.type, 'PieChart');
-	blocked.chart.remove = () => { throw new TypeError('boom'); };
-	blocked.destroy();
-	assert.strictEqual(blocked.chart, null);
+	const pie = await lm.charts.pieChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }]);
+	assert.strictEqual(pie.chart.opts.renderer, 'canvas');
+	assert.strictEqual(pie.chart.calls[0].option.series[0].type, 'pie');
+	// A second render in the same container disposes the first chart...
+	const bar = await lm.charts.barChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }], { autoResize: false });
+	assert.ok(pie.chart.disposed);
+	assert.strictEqual(bar.chart.calls[0].option.series[0].type, 'bar');
+	assert.strictEqual(observers.length, 2);
+	const net = await lm.charts.networkChart(elements.chart, { nodes: [{ id: 'n', status: 'warning' }], links: [] });
+	assert.strictEqual(net.chart.calls[0].option.series[0].data[0].itemStyle.color, '#F5CA1E');
+	await assert.rejects(lm.charts.timeChart('nope', {}), (e) => e instanceof lmDefault.LMError && /Chart container not found: nope/.test(e.message));
 });

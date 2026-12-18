@@ -1,0 +1,218 @@
+<!--
+	Chart data probe for LogicMonitor Text widgets.
+
+	Checks that Apache ECharts can be loaded and drawn inside a custom widget, and dumps sample API responses (graph,
+	instance and widget data) for use as lm-charts.js test fixtures. Nothing in this widget writes to the portal: every
+	API call is a GET.
+
+	Sections:
+	- Environment (portal host, dashboard id, LMGlobalData keys).
+	- ECharts load test: loads the pinned jsDelivr build, reports its version and any Content Security Policy blocks,
+	  and draws a small time chart.
+	- Sample response dumps.
+-->
+<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+<div id="apiIDToken" style="display:none">##apiID##</div>
+<div id="apiKeyToken" style="display:none">##apiKey##</div>
+
+<div id="probeReport">Running probe...</div>
+
+<h4>ECharts load test</h4>
+<div>
+	<input id="ecSource" size="70" value="">
+	<button id="ecLoad" type="button">Load and render</button>
+	<span>&nbsp;Reload the widget before trying another source.</span>
+</div>
+<div id="ecResult">&nbsp;</div>
+<div id="ecChart" style="height:220px;">&nbsp;</div>
+
+<h4>Sample responses</h4>
+<div>
+	<button id="listWidgets" type="button">List this dashboard's widgets</button>
+	<span id="widgetList">&nbsp;</span>
+</div>
+<div style="margin-top:6px;">
+	Resource id <input id="sDevice" size="7" value="">
+	Device datasource id <input id="sDds" size="7" value="">
+	Instance id <input id="sInstance" size="7" value="">
+	Graph id <input id="sGraph" size="7" value="">
+	Widget id <input id="sWidget" size="7" value="">
+	Hours <input id="sHours" size="3" value="1">
+	Max points <input id="sMax" size="4" value="20">
+</div>
+<div style="margin-top:6px;">
+	<button id="dumpGraph" type="button">getGraphData</button>
+	<button id="dumpInstance" type="button">getInstanceData</button>
+	<button id="dumpWidget" type="button">getWidgetData</button>
+	<button id="copyDump" type="button">Copy</button>
+</div>
+<textarea id="dumpOutput" rows="16" style="width:100%; font-family:monospace; font-size:11px;">Responses appear here.</textarea>
+
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
+
+<script>
+	lm.context.onReady(async function () {
+		lm.configure({ widgetName: "Chart Data Probe", logLevel: "info" });
+		lm.info("Auth mode: " + lm.auth.fromTokens());
+
+		var report = document.getElementById("probeReport");
+		var host = lm.context.portal() || location.hostname;
+		var lines = [];
+
+		lm.context.injectStyle("probeStyle",
+			"#probeReport table { border-collapse: collapse; width: 100%; margin-bottom: 8px; }" +
+			"#probeReport td { border-bottom: 1px solid #ddd; padding: 2px 6px; vertical-align: top; font-size: 12px; }" +
+			"#probeReport td:first-child { white-space: nowrap; font-weight: bold; width: 1%; }" +
+			".ok { color: #2e7d32; } .bad { color: #c62828; } .warn { color: #b26a00; }");
+
+		function section(title) {
+			lines.push({ section: title });
+		}
+
+		function row(label, value, cls) {
+			lines.push({ label: label, value: value, cls: cls || "" });
+		}
+
+		function render() {
+			var html = "";
+			var open = false;
+			lines.forEach(function (l) {
+				if (l.section) {
+					if (open) html += "</table>";
+					html += "<h4>" + lm.escapeHtml(l.section) + "</h4><table>";
+					open = true;
+					return;
+				}
+				html += "<tr><td>" + lm.escapeHtml(l.label) + "</td><td class=\"" + l.cls + "\">" + lm.escapeHtml(l.value) + "</td></tr>";
+			});
+			if (open) html += "</table>";
+			report.innerHTML = html;
+		}
+
+		// ---- Environment ----
+		section("Environment");
+		row("Portal host", host);
+		row("Embedded in dashboard", String(lm.context.isEmbedded()), lm.context.isEmbedded() ? "ok" : "bad");
+		row("Dashboard id", lm.context.dashboardId() || "(unknown)");
+		var globalData = lm.context.globalData("", null);
+		row("LMGlobalData keys", globalData ? Object.keys(globalData).sort().join(", ") : "(not readable)", globalData ? "" : "bad");
+		row("lm-charts.js", lm.charts ? "loaded, version " + lm.charts.version : "not loaded", lm.charts ? "ok" : "bad");
+		render();
+
+		// ---- ECharts load test ----
+		var ecSource = document.getElementById("ecSource");
+		var ecResult = document.getElementById("ecResult");
+		ecSource.value = lm.charts ? lm.charts.PINNED_ECHARTS_URL : "";
+
+		var cspViolations = [];
+		document.addEventListener("securitypolicyviolation", function (e) {
+			cspViolations.push(e.violatedDirective + " blocked " + e.blockedURI);
+		});
+
+		function result(cls, text) {
+			var div = document.createElement("div");
+			div.className = cls;
+			div.textContent = text;
+			ecResult.appendChild(div);
+		}
+
+		document.getElementById("ecLoad").addEventListener("click", async function () {
+			ecResult.textContent = "";
+			if (!lm.charts) {
+				result("bad", "lm-charts.js did not load, so lm.charts is undefined.");
+				return;
+			}
+			var started = Date.now();
+			try {
+				var echarts = await lm.charts.loadECharts({ src: ecSource.value.trim() });
+				result("ok", "Loaded ECharts " + (echarts.version || "(version unknown)") + " in " + (Date.now() - started) + " ms.");
+				var now = Date.now();
+				var values = [];
+				for (var i = 60; i >= 0; i--) values.push([now - i * 60000, i % 15 === 7 ? null : Math.round(50 + 40 * Math.sin(i / 6))]);
+				await lm.charts.timeChart("ecChart", {
+					kind: "series", title: "Probe", unit: "",
+					series: [{ id: "probe", name: "Probe (gaps every 15 minutes)", color: "#2196F3", type: "area" }],
+					values: values, from: values[0][0], to: now
+				});
+			} catch (e) {
+				result("bad", e.message);
+				lm.error(e);
+			}
+			cspViolations.forEach(function (v) { result("bad", "CSP: " + v); });
+		});
+
+		// ---- Sample responses ----
+		var dumpOutput = document.getElementById("dumpOutput");
+
+		function val(id) {
+			return document.getElementById(id).value.trim();
+		}
+
+		function range() {
+			var end = Math.floor(Date.now() / 1000);
+			return { start: end - Math.max(1, Number(val("sHours")) || 1) * 3600, end: end };
+		}
+
+		// Shortens long arrays so a response is small enough to keep as a test fixture...
+		function trim(value, max, depth) {
+			if (Array.isArray(value)) {
+				var list = value.length > max ? value.slice(0, max) : value;
+				return list.map(function (v) { return trim(v, max, (depth || 0) + 1); });
+			}
+			if (value && typeof value === "object") {
+				var o = {};
+				Object.keys(value).forEach(function (k) { o[k] = trim(value[k], max, (depth || 0) + 1); });
+				return o;
+			}
+			return value;
+		}
+
+		async function dump(fn, required) {
+			var missing = required.filter(function (id) { return !val(id); }).map(function (id) {
+				return document.getElementById(id).previousSibling.textContent.trim();
+			});
+			if (missing.length) {
+				dumpOutput.value = "Fill in: " + missing.join(", ") + ". Instance ids come from lm.getDeviceInstances and graph ids from /setting/datasources/{datasourceId}/graphs.";
+				return;
+			}
+			dumpOutput.value = "Loading...";
+			try {
+				var data = await fn();
+				dumpOutput.value = JSON.stringify(trim(data, Math.max(1, Number(val("sMax")) || 20)), null, 2);
+			} catch (e) {
+				dumpOutput.value = "Error: " + e.message;
+				lm.error(e);
+			}
+		}
+
+		document.getElementById("dumpGraph").addEventListener("click", function () {
+			dump(function () { return lm.getGraphData(val("sDevice"), val("sDds"), val("sInstance"), val("sGraph"), range()); }, ["sDevice", "sDds", "sInstance", "sGraph"]);
+		});
+		document.getElementById("dumpInstance").addEventListener("click", function () {
+			dump(function () { return lm.getInstanceData(val("sDevice"), val("sDds"), val("sInstance"), range()); }, ["sDevice", "sDds", "sInstance"]);
+		});
+		document.getElementById("dumpWidget").addEventListener("click", function () {
+			dump(function () { return lm.getWidgetData(val("sWidget"), range()); }, ["sWidget"]);
+		});
+		document.getElementById("copyDump").addEventListener("click", function () {
+			dumpOutput.select();
+			document.execCommand("copy");
+		});
+		document.getElementById("listWidgets").addEventListener("click", async function () {
+			var out = document.getElementById("widgetList");
+			var dashboardId = lm.context.dashboardId();
+			if (!dashboardId) {
+				out.textContent = "Dashboard id unknown.";
+				return;
+			}
+			try {
+				var widgets = await lm.getDashboardWidgets(dashboardId, { fields: "id,name,type" });
+				out.textContent = widgets.map(function (w) { return w.id + " " + w.type + " \"" + w.name + "\""; }).join(" | ");
+			} catch (e) {
+				out.textContent = "Error: " + e.message;
+				lm.error(e);
+			}
+		});
+	});
+</script>

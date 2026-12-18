@@ -1,11 +1,11 @@
 <!--
-	Example LogicMonitor Text widget that plots an instance graph with ZoomCharts, the charting library LogicMonitor
-	dashboards already license. Pick a resource, datasource, instance and graph, and the widget draws the graph's lines
-	in a TimeChart, plus a column chart comparing each line's average.
+	Example LogicMonitor Text widget that plots an instance graph with Apache ECharts (loaded from jsDelivr by
+	lm-charts.js). Pick a resource, datasource, instance and graph, and the widget draws the graph's lines in a time
+	chart, plus a bar chart comparing each line's average.
 
 	SDK commands this script helps demonstrate:
 	- lm.auth.fromTokens()
-	- lm.charts.facetChart()
+	- lm.charts.barChart()
 	- lm.charts.fromGraphData()
 	- lm.charts.timeChart()
 	- lm.charts.toCategories()
@@ -42,7 +42,7 @@
 
 <script>
 	lm.context.onReady(async function () {
-		lm.configure({ widgetName: "ZoomCharts Graph Example" });
+		lm.configure({ widgetName: "ECharts Graph Example" });
 		lm.auth.fromTokens();
 
 		var resourceSelect = document.getElementById("resourceSelect");
@@ -92,9 +92,9 @@
 					timeChart.update(series);
 					averages.update(categories);
 				} else {
-					// The first call loads ZoomCharts and applies the portal's license from LMGlobalData...
+					// The first call loads ECharts; update() redraws the same chart instances afterwards...
 					timeChart = await lm.charts.timeChart("timeChart", series);
-					averages = await lm.charts.facetChart("averages", categories, { name: "Average" });
+					averages = await lm.charts.barChart("averages", categories, { name: "Average" });
 				}
 				status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points.";
 			} catch (e) {
