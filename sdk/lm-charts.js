@@ -1,5 +1,5 @@
 /**
- * lm-charts.js - Apache ECharts helpers for the LogicMonitor custom widget SDK (lm-sdk.js).
+ * lm-charts.js - Chart helpers for the LogicMonitor custom widget SDK (lm-sdk.js).
  *
  * Optional add-on: load it after lm-sdk.js and it adds "lm.charts" to the global lm and to every instance made
  * with lm.create(). Single file, no build step, ES2017, ASCII only (same rules as lm-sdk.js).
@@ -7,8 +7,9 @@
  *   var graph = await lm.getGraphData(deviceId, ddsId, instanceId, graphId, { start: start, end: end });
  *   await lm.charts.timeChart("chart", lm.charts.fromGraphData(graph));
  *
- * ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned jsDelivr URL. It needs no
- * license key.
+ * Charts are drawn with the portal's own licensed Highcharts (window.parent._HighCharts on a dashboard) when it can
+ * be reached. Otherwise Apache ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned
+ * jsDelivr URL. The add-on never downloads Highcharts.
  */
 (function (root) {
 	'use strict';
@@ -450,6 +451,162 @@
 	}
 
 	// ------------------------------------------------------------
+	// Highcharts config builders (pure)...
+
+	function highchartsBase() {
+		return { title: { text: null }, credits: { enabled: false } };
+	}
+
+	/**
+	 * Builds a Highcharts time series config from normalized series. Times show in the browser's time zone.
+	 *
+	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
+	 * @param {object} [opts] - type ('line' default or 'bar' for columns), area (fill every series), title (value axis
+	 *   title), zoom (false turns off drag-to-zoom).
+	 * @returns {object} Highcharts config.
+	 */
+	function timeChartConfig(normalized, opts) {
+		var o = opts || {};
+		var n = normalized || {};
+		var values = n.values || [];
+		var list = n.series || [];
+		var xAxis = { type: 'datetime' };
+		if (n.from) xAxis.min = n.from;
+		if (n.to) xAxis.max = n.to;
+		return deepMerge(highchartsBase(), {
+			chart: o.zoom === false ? {} : { zoomType: 'x', zooming: { type: 'x' } },
+			time: { useUTC: false },
+			legend: { enabled: list.length > 0 },
+			tooltip: { shared: true },
+			xAxis: xAxis,
+			yAxis: { title: { text: o.title || n.unit || null } },
+			plotOptions: { series: { connectNulls: false, marker: { enabled: false } }, area: { fillOpacity: 0.35 } },
+			series: list.map(function (s, i) {
+				var series = {
+					id: 'series' + i,
+					name: s.name,
+					color: colorAt(s.color, i),
+					type: o.type === 'bar' ? 'column' : (o.area || s.type === 'area' || s.type === 'stack' ? 'area' : 'line'),
+					data: values.map(function (row) { return [row[0], row[i + 1]]; })
+				};
+				if (s.type === 'stack') series.stacking = 'normal';
+				return series;
+			})
+		});
+	}
+
+	/**
+	 * Builds a Highcharts pie config from slices.
+	 *
+	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
+	 * @param {object} [opts] - donut (true for a ring), name (series name shown in the tooltip, default "Value").
+	 * @returns {object} Highcharts config.
+	 */
+	function pieChartConfig(slices, opts) {
+		var o = opts || {};
+		var list = Array.isArray(slices) ? slices : (slices && slices.slices) || [];
+		var series = {
+			id: 'series0',
+			type: 'pie',
+			name: o.name || 'Value',
+			data: list.map(function (s, i) {
+				return { id: String(s.id), name: s.name, y: s.value, color: colorAt(s.color, i) };
+			})
+		};
+		if (o.donut) series.innerSize = '50%';
+		return deepMerge(highchartsBase(), {
+			tooltip: { pointFormat: '{series.name}: <b>{point.y}</b> ({point.percentage:.1f}%)' },
+			plotOptions: { pie: { showInLegend: true } },
+			series: [series]
+		});
+	}
+
+	/**
+	 * Builds a Highcharts column (or horizontal bar) config from categories. Each bar uses its category's color.
+	 *
+	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
+	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal.
+	 * @returns {object} Highcharts config.
+	 */
+	function barChartConfig(categories, opts) {
+		var o = opts || {};
+		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
+		return deepMerge(highchartsBase(), {
+			legend: { enabled: false },
+			xAxis: { categories: list.map(function (c) { return c.name; }), title: { text: null } },
+			yAxis: { title: { text: null } },
+			series: [{
+				id: 'series0',
+				type: o.horizontal ? 'bar' : 'column',
+				name: o.name || 'Value',
+				data: list.map(function (c) {
+					return { y: c.value, color: o.color || c.color || DEFAULT_COLORS[0] };
+				})
+			}]
+		});
+	}
+
+	/**
+	 * Builds a Highcharts networkgraph config from nodes and links. Needs the Highcharts networkgraph module. Node colors
+	 * come from node.color, then node.status (any value lm.getStatusColor accepts), then a default.
+	 *
+	 * @param {{nodes: Array<object>, links: Array<object>}} network - nodes ({ id, label|name, color, status, radius })
+	 *   and links ({ id, from, to, label, color }).
+	 * @param {object} [opts] - statusColor function (status, fallback), defaultColor, name (series name).
+	 * @returns {object} Highcharts config.
+	 */
+	function networkChartConfig(network, opts) {
+		var o = opts || {};
+		var net = network || {};
+		var fallback = o.defaultColor || '#9E9E9E';
+		var statusColor = o.statusColor || function () { return null; };
+		return deepMerge(highchartsBase(), {
+			series: [{
+				id: 'series0',
+				type: 'networkgraph',
+				name: o.name || 'Network',
+				draggable: true,
+				dataLabels: { enabled: true, linkFormat: '{point.options.label}' },
+				nodes: (net.nodes || []).map(function (node) {
+					return {
+						id: String(node.id),
+						name: String(node.label !== undefined ? node.label : (node.name !== undefined ? node.name : node.id)),
+						color: node.color || statusColor(node.status, null) || fallback,
+						marker: { radius: node.radius || 12 }
+					};
+				}),
+				data: (net.links || []).map(function (link) {
+					var out = { from: String(link.from), to: String(link.to) };
+					if (link.id !== undefined) out.id = String(link.id);
+					if (link.label !== undefined) out.label = String(link.label);
+					if (link.color) out.color = link.color;
+					return out;
+				})
+			}]
+		});
+	}
+
+	/**
+	 * Finds the portal's Highcharts: window.parent._HighCharts, then window._HighCharts, then window.Highcharts.
+	 *
+	 * @param {object} w - Widget window.
+	 * @returns {object|null} Highcharts namespace with chart(), or null.
+	 */
+	function findHighcharts(w) {
+		var candidates = [];
+		try {
+			if (w && w.parent && w.parent !== w) candidates.push(w.parent._HighCharts);
+		} catch (e) {
+			/* cross-origin parent... */
+		}
+		if (w) candidates.push(w._HighCharts, w.Highcharts);
+		for (var i = 0; i < candidates.length; i++) {
+			if (candidates[i] && typeof candidates[i].chart === 'function') return candidates[i];
+		}
+		return null;
+	}
+
+	// ------------------------------------------------------------
 	// Per-instance helpers (loader and renderers)...
 
 	/**
@@ -459,8 +616,9 @@
 	 * @returns {object} The charts helpers.
 	 */
 	function createCharts(lm) {
-		var cfg = { window: null, src: '' };
+		var cfg = { window: null, src: '', engine: 'auto' };
 		var loadPromise = null;
+		var fallbackLogged = {};
 
 		var charts = {
 			version: VERSION,
@@ -475,7 +633,20 @@
 			barChartOption: barChartOption,
 			networkChartOption: function (network, opts) {
 				return networkChartOption(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
+			},
+			timeChartConfig: timeChartConfig,
+			pieChartConfig: pieChartConfig,
+			barChartConfig: barChartConfig,
+			networkChartConfig: function (network, opts) {
+				return networkChartConfig(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
 			}
+		};
+
+		var builders = {
+			time: { highcharts: timeChartConfig, echarts: timeChartOption },
+			pie: { highcharts: pieChartConfig, echarts: pieChartOption },
+			bar: { highcharts: barChartConfig, echarts: barChartOption },
+			network: { highcharts: charts.networkChartConfig, echarts: charts.networkChartOption }
 		};
 
 		function win() {
@@ -490,18 +661,49 @@
 			return !!(w.echarts && typeof w.echarts.init === 'function');
 		}
 
+		function checkEngine(engine) {
+			if (['auto', 'highcharts', 'echarts'].indexOf(engine) === -1) throw fail('Unknown chart engine: ' + engine + '. Use auto, highcharts or echarts.');
+			return engine;
+		}
+
 		/**
 		 * Updates the charts settings and returns lm.charts.
 		 *
-		 * @param {object} options - window (replacement window, mainly for tests) and src (ECharts URL to try first).
+		 * @param {object} options - engine ('auto' default, 'highcharts' or 'echarts'), src (ECharts URL to try first) and
+		 *   window (replacement window, mainly for tests).
 		 * @returns {object} lm.charts.
 		 */
 		charts.configure = function (options) {
 			var o = options || {};
 			if (o.window !== undefined) cfg.window = o.window;
 			if (o.src !== undefined) cfg.src = o.src || '';
+			if (o.engine !== undefined) cfg.engine = checkEngine(o.engine || 'auto');
 			return charts;
 		};
+
+		/**
+		 * Returns the portal's Highcharts (window.parent._HighCharts, window._HighCharts or window.Highcharts), or null.
+		 *
+		 * @returns {object|null} Highcharts namespace.
+		 */
+		charts.highcharts = function () {
+			return findHighcharts(win());
+		};
+
+		function resolveEngine(kind, o) {
+			var mode = checkEngine(o.engine || cfg.engine || 'auto');
+			if (mode === 'echarts') return { engine: 'echarts' };
+			var H = charts.highcharts();
+			var missing = !H ? 'Highcharts is not available (no window.parent._HighCharts; is the widget on a dashboard?)' :
+				(kind === 'network' && !(H.seriesTypes && H.seriesTypes.networkgraph) ? 'This Highcharts has no networkgraph module' : '');
+			if (!missing) return { engine: 'highcharts', H: H };
+			if (mode === 'highcharts') throw fail(missing + '.');
+			if (!fallbackLogged[kind]) {
+				fallbackLogged[kind] = true;
+				lm.debug(missing + '; drawing ' + kind + ' charts with ECharts.');
+			}
+			return { engine: 'echarts' };
+		}
 
 		function loadScript(w, src) {
 			return new Promise(function (resolve, reject) {
@@ -558,40 +760,77 @@
 			return el;
 		}
 
-		/**
-		 * Creates an ECharts chart in a container and returns a handle with update(data) and destroy().
-		 */
-		async function render(build, container, data, opts) {
-			var o = opts || {};
-			var el = resolveContainer(container);
-			var echarts = await charts.loadECharts(o.loader);
-			var existing = echarts.getInstanceByDom ? echarts.getInstanceByDom(el) : null;
+		// Removes any chart either engine already drew in the container...
+		function clearContainer(el) {
+			var w = win();
+			var existing = w.echarts && w.echarts.getInstanceByDom ? w.echarts.getInstanceByDom(el) : null;
 			if (existing) existing.dispose();
+			var H = charts.highcharts();
+			(H && H.charts ? H.charts : []).forEach(function (chart) {
+				if (chart && chart.renderTo === el) {
+					try {
+						chart.destroy();
+					} catch (e) {
+						lm.debug('Highcharts destroy() failed: ' + e.message);
+					}
+				}
+			});
 			el.textContent = '';
-			var chart = echarts.init(el, o.theme || null, { renderer: o.renderer || 'canvas' });
+		}
+
+		function makeHandle(engine, chart, el, o, apply, resize, dispose) {
 			var stopObserving = function () {};
-
-			function option(input) {
-				return deepMerge(build(input, o), o.echarts || {});
-			}
-
-			var handle = { chart: chart };
+			var handle = { engine: engine, chart: chart };
 			handle.update = function (input) {
-				if (handle.chart) handle.chart.setOption(option(input), { notMerge: true });
+				if (handle.chart) apply(handle.chart, input);
 				return handle;
 			};
 			handle.destroy = function () {
 				stopObserving();
-				if (handle.chart && !(handle.chart.isDisposed && handle.chart.isDisposed())) handle.chart.dispose();
+				if (handle.chart) {
+					try {
+						dispose(handle.chart);
+					} catch (e) {
+						lm.debug('Chart dispose failed: ' + e.message);
+					}
+				}
 				handle.chart = null;
 			};
-			chart.setOption(option(data));
 			if (o.autoResize !== false) {
 				stopObserving = lm.context.observeSize(function () {
-					if (handle.chart) handle.chart.resize();
+					if (handle.chart) resize(handle.chart);
 				}, el);
 			}
 			return handle;
+		}
+
+		/**
+		 * Draws a chart with Highcharts or ECharts and returns a handle with engine, chart, update(data) and destroy().
+		 */
+		async function render(kind, container, data, opts) {
+			var o = opts || {};
+			var el = resolveContainer(container);
+			var choice = resolveEngine(kind, o);
+			if (choice.engine === 'highcharts') {
+				var buildConfig = builders[kind].highcharts;
+				var config = function (input) { return deepMerge(buildConfig(input, o), o.highcharts || {}); };
+				clearContainer(el);
+				var hcChart = choice.H.chart(el, config(data));
+				return makeHandle('highcharts', hcChart, el, o,
+					function (chart, input) { chart.update(config(input), true, true); },
+					function (chart) { chart.reflow(); },
+					function (chart) { chart.destroy(); });
+			}
+			var buildOption = builders[kind].echarts;
+			var option = function (input) { return deepMerge(buildOption(input, o), o.echarts || {}); };
+			var echarts = await charts.loadECharts(o.loader);
+			clearContainer(el);
+			var ecChart = echarts.init(el, o.theme || null, { renderer: o.renderer || 'canvas' });
+			ecChart.setOption(option(data));
+			return makeHandle('echarts', ecChart, el, o,
+				function (chart, input) { chart.setOption(option(input), { notMerge: true }); },
+				function (chart) { chart.resize(); },
+				function (chart) { if (!(chart.isDisposed && chart.isDisposed())) chart.dispose(); });
 		}
 
 		/**
@@ -599,11 +838,12 @@
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {object} series - Normalized series.
-		 * @param {object} [opts] - timeChartOption options, echarts (option overrides), theme, renderer, autoResize, loader.
-		 * @returns {Promise<{chart: object, update: Function, destroy: Function}>} Chart handle.
+		 * @param {object} [opts] - timeChartConfig/timeChartOption options, engine, highcharts and echarts (overrides),
+		 *   theme and renderer (ECharts only), autoResize, loader.
+		 * @returns {Promise<{engine: string, chart: object, update: Function, destroy: Function}>} Chart handle.
 		 */
 		charts.timeChart = function (container, series, opts) {
-			return render(timeChartOption, container, series, opts);
+			return render('time', container, series, opts);
 		};
 
 		/**
@@ -611,11 +851,11 @@
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {Array|object} slices - Slices.
-		 * @param {object} [opts] - pieChartOption options, echarts, theme, renderer, autoResize, loader.
+		 * @param {object} [opts] - pieChartConfig/pieChartOption options plus the common renderer options.
 		 * @returns {Promise<object>} Chart handle.
 		 */
 		charts.pieChart = function (container, slices, opts) {
-			return render(pieChartOption, container, slices, opts);
+			return render('pie', container, slices, opts);
 		};
 
 		/**
@@ -623,23 +863,24 @@
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {Array|object} categories - Categories.
-		 * @param {object} [opts] - barChartOption options, echarts, theme, renderer, autoResize, loader.
+		 * @param {object} [opts] - barChartConfig/barChartOption options plus the common renderer options.
 		 * @returns {Promise<object>} Chart handle.
 		 */
 		charts.barChart = function (container, categories, opts) {
-			return render(barChartOption, container, categories, opts);
+			return render('bar', container, categories, opts);
 		};
 
 		/**
 		 * Draws a network diagram from { nodes, links }. Nodes are colored by node.color or node.status (lm.getStatusColor).
+		 * Uses ECharts under engine "auto" when the portal's Highcharts has no networkgraph module.
 		 *
 		 * @param {string|Element} container - Element or element id.
 		 * @param {{nodes: Array, links: Array}} network - Nodes and links.
-		 * @param {object} [opts] - networkChartOption options, echarts, theme, renderer, autoResize, loader.
+		 * @param {object} [opts] - networkChartConfig/networkChartOption options plus the common renderer options.
 		 * @returns {Promise<object>} Chart handle.
 		 */
 		charts.networkChart = function (container, network, opts) {
-			return render(charts.networkChartOption, container, network, opts);
+			return render('network', container, network, opts);
 		};
 
 		return charts;
@@ -675,7 +916,12 @@
 		timeChartOption: timeChartOption,
 		pieChartOption: pieChartOption,
 		barChartOption: barChartOption,
-		networkChartOption: networkChartOption
+		networkChartOption: networkChartOption,
+		timeChartConfig: timeChartConfig,
+		pieChartConfig: pieChartConfig,
+		barChartConfig: barChartConfig,
+		networkChartConfig: networkChartConfig,
+		highcharts: function () { return findHighcharts(root); }
 	};
 
 	if (root && root.lm) install(root.lm);

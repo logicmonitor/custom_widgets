@@ -14,7 +14,7 @@ const widgetData = require('./fixtures/widget-data.json');
 /**
  * Builds a fake widget window whose document records injected scripts, with a ResizeObserver that tests can trigger.
  *
- * @param {object} [opts] - onScript (script element, window => void, called after append).
+ * @param {object} [opts] - onScript (script element, window => void, called after append), parent (extra parent window properties).
  * @returns {{win: object, scripts: Array, elements: object, observers: Array}} Fake window, scripts, elements and observers.
  */
 function makeWindow(opts) {
@@ -50,7 +50,34 @@ function makeWindow(opts) {
 			observers.push(this);
 		}
 	};
+	Object.assign(win.parent, o.parent || {});
 	return { win, scripts, elements, observers };
+}
+
+/**
+ * Creates a stub Highcharts namespace whose charts record their config, update, reflow and destroy calls.
+ *
+ * @param {object} [opts] - networkgraph (true to include the networkgraph series type).
+ * @returns {object} Namespace with chart(), charts and seriesTypes.
+ */
+function stubHighcharts(opts) {
+	const H = {
+		version: '11.4.8',
+		seriesTypes: { line: {}, area: {}, column: {}, bar: {}, pie: {} },
+		charts: [],
+		chart(el, config) {
+			const chart = {
+				renderTo: el, config, updates: [], reflowed: 0, destroyed: false,
+				update(cfg, redraw, oneToOne) { this.updates.push({ cfg, redraw, oneToOne }); },
+				reflow() { this.reflowed++; },
+				destroy() { this.destroyed = true; H.charts[H.charts.indexOf(this)] = undefined; }
+			};
+			H.charts.push(chart);
+			return chart;
+		}
+	};
+	if (opts && opts.networkgraph) H.seriesTypes.networkgraph = {};
+	return H;
 }
 
 /**
@@ -330,4 +357,156 @@ test('renderers init charts in the container, merge overrides, update, resize an
 	const net = await lm.charts.networkChart(elements.chart, { nodes: [{ id: 'n', status: 'warning' }], links: [] });
 	assert.strictEqual(net.chart.calls[0].option.series[0].data[0].itemStyle.color, '#F5CA1E');
 	await assert.rejects(lm.charts.timeChart('nope', {}), (e) => e instanceof lmDefault.LMError && /Chart container not found: nope/.test(e.message));
+});
+
+test('timeChartConfig builds datetime [t, v] pairs with null gaps, areas, stacks, columns and zoom', () => {
+	const n = charts.fromGraphData(graphData);
+	n.series[1].type = 'stack';
+	const cfg = charts.timeChartConfig(n);
+	assert.deepStrictEqual(cfg.xAxis, { type: 'datetime', min: n.from, max: n.to });
+	assert.strictEqual(cfg.yAxis.title.text, 'bps');
+	assert.strictEqual(cfg.time.useUTC, false);
+	assert.strictEqual(cfg.credits.enabled, false);
+	assert.strictEqual(cfg.title.text, null);
+	assert.strictEqual(cfg.chart.zooming.type, 'x');
+	assert.strictEqual(cfg.chart.zoomType, 'x');
+	const [inbound, outbound] = cfg.series;
+	assert.strictEqual(inbound.type, 'area');
+	assert.strictEqual(inbound.name, 'Inbound');
+	assert.strictEqual(inbound.color, n.series[0].color || '#2196F3');
+	assert.deepStrictEqual(inbound.data[2], [1700000120000, null]);
+	assert.deepStrictEqual(outbound.data[1], [1700000060000, null]);
+	assert.strictEqual(inbound.stacking, undefined);
+	assert.strictEqual(outbound.type, 'area');
+	assert.strictEqual(outbound.stacking, 'normal');
+	assert.strictEqual(cfg.plotOptions.series.connectNulls, false);
+
+	const columns = charts.timeChartConfig(n, { type: 'bar', zoom: false, title: 'Bits' });
+	assert.strictEqual(columns.series[0].type, 'column');
+	assert.deepStrictEqual(columns.chart, {});
+	assert.strictEqual(columns.yAxis.title.text, 'Bits');
+	const plain = charts.timeChartConfig({ series: [{ name: 'A', type: 'line' }], values: [[1, 2]] });
+	assert.strictEqual(plain.series[0].type, 'line');
+	assert.strictEqual(plain.series[0].color, '#2196F3');
+	assert.strictEqual(charts.timeChartConfig({ series: [{ name: 'A', type: 'line' }], values: [] }, { area: true }).series[0].type, 'area');
+	assert.deepStrictEqual(charts.timeChartConfig(null).series, []);
+});
+
+test('pieChartConfig and barChartConfig map slices and categories with per-point colors', () => {
+	const pie = charts.pieChartConfig(charts.fromWidgetData(widgetData.pieChart));
+	assert.strictEqual(pie.series[0].type, 'pie');
+	assert.deepStrictEqual(pie.series[0].data[0], { id: 'Critical', name: 'Critical', y: 3, color: '#DA331A' });
+	assert.strictEqual(pie.series[0].innerSize, undefined);
+	assert.strictEqual(charts.pieChartConfig([], { donut: true }).series[0].innerSize, '50%');
+
+	const categories = [{ id: 'a', name: 'A', value: 1, color: '#DA331A' }, { id: 'b', name: 'B', value: 2, color: null }];
+	const bar = charts.barChartConfig(categories, { name: 'Avg' });
+	assert.deepStrictEqual(bar.xAxis.categories, ['A', 'B']);
+	assert.strictEqual(bar.series[0].type, 'column');
+	assert.strictEqual(bar.series[0].name, 'Avg');
+	assert.deepStrictEqual(bar.series[0].data, [{ y: 1, color: '#DA331A' }, { y: 2, color: '#2196F3' }]);
+	const horizontal = charts.barChartConfig({ categories }, { horizontal: true, color: '#111111' });
+	assert.strictEqual(horizontal.series[0].type, 'bar');
+	assert.deepStrictEqual(horizontal.series[0].data.map((d) => d.color), ['#111111', '#111111']);
+});
+
+test('networkChartConfig builds networkgraph nodes and links, coloring nodes by status', () => {
+	const cfg = lmDefault.charts.networkChartConfig({
+		nodes: [{ id: 1, name: 'core', status: 'critical', radius: 20 }, { id: 2, label: 'edge', color: '#abcdef' }, { id: 3 }],
+		links: [{ from: 1, to: 2, label: 'uplink', color: '#222222' }, { id: 'l2', from: 2, to: 3 }]
+	});
+	const series = cfg.series[0];
+	assert.strictEqual(series.type, 'networkgraph');
+	assert.deepStrictEqual(series.nodes.map((x) => [x.id, x.name, x.color, x.marker.radius]), [
+		['1', 'core', '#DA331A', 20], ['2', 'edge', '#abcdef', 12], ['3', '3', '#9E9E9E', 12]
+	]);
+	assert.deepStrictEqual(series.data, [{ from: '1', to: '2', label: 'uplink', color: '#222222' }, { from: '2', to: '3', id: 'l2' }]);
+	assert.strictEqual(series.dataLabels.linkFormat, '{point.options.label}');
+	assert.strictEqual(charts.networkChartConfig({ nodes: [{ id: 'x', status: 'critical' }] }).series[0].nodes[0].color, '#9E9E9E');
+});
+
+test('highcharts() finds parent._HighCharts first, then window._HighCharts and window.Highcharts', () => {
+	const parentH = stubHighcharts();
+	const localH = stubHighcharts();
+	const both = makeWindow({ parent: { _HighCharts: parentH } });
+	both.win._HighCharts = localH;
+	assert.strictEqual(makeLM(both.win).charts.highcharts(), parentH);
+	const local = makeWindow();
+	local.win._HighCharts = localH;
+	assert.strictEqual(makeLM(local.win).charts.highcharts(), localH);
+	const global = makeWindow();
+	global.win.Highcharts = localH;
+	assert.strictEqual(makeLM(global.win).charts.highcharts(), localH);
+	const none = makeWindow({ parent: { _HighCharts: { notAChart: true } } });
+	assert.strictEqual(makeLM(none.win).charts.highcharts(), null);
+});
+
+test('engine selection uses Highcharts under auto and falls back to ECharts when needed', async () => {
+	const H = stubHighcharts();
+	const ec = stubECharts();
+	const { win, scripts, elements } = makeWindow({ parent: { _HighCharts: H } });
+	win.echarts = ec;
+	elements.a = { textContent: '' };
+	const lm = makeLM(win);
+
+	assert.strictEqual((await lm.charts.timeChart('a', charts.fromGraphData(graphData))).engine, 'highcharts');
+	assert.strictEqual(H.charts[0].renderTo, elements.a);
+	// No networkgraph module, so auto draws the network with ECharts...
+	const net = await lm.charts.networkChart('a', { nodes: [{ id: 'n' }], links: [] });
+	assert.strictEqual(net.engine, 'echarts');
+	assert.ok(H.charts[0] === undefined, 'the Highcharts chart in the container is destroyed first');
+	await assert.rejects(lm.charts.networkChart('a', { nodes: [] }, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /no networkgraph module/.test(e.message));
+	H.seriesTypes.networkgraph = {};
+	assert.strictEqual((await lm.charts.networkChart('a', { nodes: [] })).engine, 'highcharts');
+	assert.ok(net.chart.disposed, 'the ECharts chart in the container is disposed first');
+
+	assert.strictEqual((await lm.charts.pieChart('a', [], { engine: 'echarts' })).engine, 'echarts');
+	lm.charts.configure({ engine: 'echarts' });
+	assert.strictEqual((await lm.charts.barChart('a', [])).engine, 'echarts');
+	assert.throws(() => lm.charts.configure({ engine: 'bogus' }), /Unknown chart engine: bogus/);
+	await assert.rejects(lm.charts.barChart('a', [], { engine: 'zoom' }), /Unknown chart engine: zoom/);
+	assert.strictEqual(scripts.length, 0);
+
+	const bare = makeWindow();
+	bare.win.echarts = ec;
+	bare.elements.b = { textContent: '' };
+	const lm2 = makeLM(bare.win);
+	assert.strictEqual((await lm2.charts.timeChart('b', charts.fromGraphData(graphData))).engine, 'echarts');
+	await assert.rejects(lm2.charts.timeChart('b', {}, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /Highcharts is not available/.test(e.message));
+});
+
+test('Highcharts renderer merges overrides, updates one-to-one, reflows and destroys', async () => {
+	const H = stubHighcharts();
+	const { win, elements, observers } = makeWindow({ parent: { _HighCharts: H } });
+	elements.chart = { textContent: 'Loading...' };
+	const lm = makeLM(win);
+	const handle = await lm.charts.timeChart('chart', charts.fromGraphData(graphData), {
+		highcharts: { title: { text: 'T' }, legend: { align: 'right' } }, echarts: { title: { text: 'ignored' } }
+	});
+	const chart = handle.chart;
+	assert.strictEqual(handle.engine, 'highcharts');
+	assert.strictEqual(elements.chart.textContent, '');
+	assert.deepStrictEqual(chart.config.title, { text: 'T' });
+	assert.deepStrictEqual(chart.config.legend, { enabled: true, align: 'right' });
+	assert.strictEqual(chart.config.series.length, 2);
+
+	assert.strictEqual(handle.update(charts.fromInstanceData(instanceData)), handle);
+	assert.strictEqual(handle.chart, chart);
+	assert.strictEqual(chart.updates[0].redraw, true);
+	assert.strictEqual(chart.updates[0].oneToOne, true);
+	assert.strictEqual(chart.updates[0].cfg.series.length, 3);
+	assert.deepStrictEqual(chart.updates[0].cfg.title, { text: 'T' });
+
+	observers[0].callback();
+	assert.strictEqual(chart.reflowed, 1);
+	handle.destroy();
+	assert.ok(chart.destroyed);
+	assert.ok(observers[0].disconnected);
+	assert.strictEqual(handle.chart, null);
+	handle.destroy();
+	handle.update({});
+
+	const pie = await lm.charts.pieChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }], { donut: true, autoResize: false });
+	assert.strictEqual(pie.chart.config.series[0].innerSize, '50%');
+	assert.strictEqual(observers.length, 1);
 });

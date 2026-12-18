@@ -1,14 +1,16 @@
 <!--
 	Chart data probe for LogicMonitor Text widgets.
 
-	Checks that Apache ECharts can be loaded and drawn inside a custom widget, and dumps sample API responses (graph,
+	Checks which chart engines lm-charts.js can use inside a custom widget, and dumps sample API responses (graph,
 	instance and widget data) for use as lm-charts.js test fixtures. Nothing in this widget writes to the portal: every
 	API call is a GET.
 
 	Sections:
 	- Environment (portal host, dashboard id, LMGlobalData keys).
-	- ECharts load test: loads the pinned jsDelivr build, reports its version and any Content Security Policy blocks,
-	  and draws a small time chart.
+	- Highcharts: where the portal's copy (_HighCharts) was found, its version, series types and global time options,
+	  plus a test chart drawn inside this widget with the dashboard page's Highcharts.
+	- ECharts load test (the fallback engine): loads the pinned jsDelivr build, reports its version and any Content
+	  Security Policy blocks, and draws a small time chart.
 	- Sample response dumps.
 -->
 <div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
@@ -17,7 +19,16 @@
 
 <div id="probeReport">Running probe...</div>
 
-<h4>ECharts load test</h4>
+<h4>Highcharts test chart</h4>
+<div>
+	<button id="hcDraw" type="button">Draw test chart</button>
+	<button id="hcNetwork" type="button">Draw test network graph</button>
+	<span>&nbsp;Check the tooltip, legend toggling, drag-to-zoom (then "Reset zoom") and resizing the widget.</span>
+</div>
+<div id="hcResult">&nbsp;</div>
+<div id="hcChart" style="height:240px;">&nbsp;</div>
+
+<h4>ECharts load test (fallback engine)</h4>
 <div>
 	<input id="ecSource" size="70" value="">
 	<button id="ecLoad" type="button">Load and render</button>
@@ -98,7 +109,103 @@
 		var globalData = lm.context.globalData("", null);
 		row("LMGlobalData keys", globalData ? Object.keys(globalData).sort().join(", ") : "(not readable)", globalData ? "" : "bad");
 		row("lm-charts.js", lm.charts ? "loaded, version " + lm.charts.version : "not loaded", lm.charts ? "ok" : "bad");
+
+		// ---- Highcharts ----
+		section("Highcharts (portal copy)");
+		function safeGet(obj, name) {
+			try {
+				return obj ? obj[name] : undefined;
+			} catch (e) {
+				return undefined;
+			}
+		}
+		var parentWin = lm.context.isEmbedded() ? window.parent : null;
+		var candidates = [["parent._HighCharts", safeGet(parentWin, "_HighCharts")], ["window._HighCharts", window._HighCharts],
+			["window.Highcharts", window.Highcharts], ["parent.Highcharts", safeGet(parentWin, "Highcharts")]];
+		candidates.forEach(function (c) { row(c[0], c[1] ? typeof c[1] + (typeof c[1].chart === "function" ? ", has chart()" : ", NO chart()") : "absent", c[1] ? "ok" : ""); });
+		var found = candidates.filter(function (c) { return c[1] && typeof c[1].chart === "function"; })[0];
+		var H = found ? found[1] : null;
+		row("Used by lm.charts", lm.charts && lm.charts.highcharts ? (lm.charts.highcharts() ? "yes" : "no (ECharts fallback)") : "(this lm-charts.js has no Highcharts support)",
+			lm.charts && lm.charts.highcharts && lm.charts.highcharts() ? "ok" : "warn");
+		if (H) {
+			row("Found at", found[0]);
+			row("Version", String(H.version) + " (" + (H.product || "product unknown") + ")");
+			row("Same object as parent.Highcharts", String(H === safeGet(parentWin, "Highcharts")));
+			row("stockChart / mapChart / ganttChart", [typeof H.stockChart, typeof H.mapChart, typeof H.ganttChart].join(" / "));
+			var types = Object.keys(H.seriesTypes || {}).sort();
+			row("Series types", types.join(", "));
+			["area", "column", "bar", "pie", "networkgraph"].forEach(function (t) {
+				row("Has " + t, String(types.indexOf(t) !== -1), types.indexOf(t) !== -1 ? "ok" : "bad");
+			});
+			var defaults = H.getOptions ? H.getOptions() : {};
+			row("Global time options", JSON.stringify(defaults.time || {}));
+			row("Global credits", JSON.stringify(defaults.credits || {}));
+			row("Global colors", (defaults.colors || []).slice(0, 10).join(", "));
+			row("Charts on the dashboard page", String((H.charts || []).filter(Boolean).length));
+		} else {
+			row("Highcharts", "No Highcharts with chart() is reachable; lm.charts will use ECharts.", "bad");
+		}
 		render();
+
+		// ---- Highcharts test chart ----
+		var hcResult = document.getElementById("hcResult");
+		var hcChart = null;
+		function hcDraw(build) {
+			hcResult.textContent = "";
+			if (!H) {
+				hcResult.innerHTML = "<div class=\"bad\">No Highcharts to test.</div>";
+				return;
+			}
+			try {
+				if (hcChart) hcChart.destroy();
+				var container = document.getElementById("hcChart");
+				container.textContent = "";
+				hcChart = H.chart(container, build());
+				hcResult.innerHTML = "<div class=\"ok\">Drew a chart inside this widget with " + lm.escapeHtml(found[0]) + ". SVG in widget: " +
+					!!container.querySelector("svg") + ".</div>";
+			} catch (e) {
+				hcResult.innerHTML = "<div class=\"bad\">" + lm.escapeHtml(e.name + ": " + e.message) + "</div>";
+				lm.error(e);
+			}
+		}
+		document.getElementById("hcDraw").addEventListener("click", function () {
+			hcDraw(function () {
+				var now = Date.now();
+				var a = [];
+				var b = [];
+				for (var i = 60; i >= 0; i--) {
+					a.push([now - i * 60000, i % 15 === 7 ? null : Math.round(50 + 40 * Math.sin(i / 6))]);
+					b.push([now - i * 60000, Math.round(20 + 10 * Math.cos(i / 5))]);
+				}
+				return {
+					chart: { zooming: { type: "x" }, zoomType: "x" },
+					time: { useUTC: false },
+					title: { text: null },
+					credits: { enabled: false },
+					xAxis: { type: "datetime" },
+					yAxis: { title: { text: "Probe" } },
+					plotOptions: { area: { stacking: "normal", fillOpacity: 0.35, marker: { enabled: false } } },
+					series: [{ type: "area", name: "A (gaps every 15 minutes)", data: a, color: "#2196F3" }, { type: "area", name: "B (stacked)", data: b, color: "#4CAF50" }]
+				};
+			});
+		});
+		document.getElementById("hcNetwork").addEventListener("click", function () {
+			if (H && !(H.seriesTypes || {}).networkgraph) {
+				hcResult.innerHTML = "<div class=\"bad\">This Highcharts has no networkgraph module; lm.charts.networkChart will use ECharts.</div>";
+				return;
+			}
+			hcDraw(function () {
+				return {
+					title: { text: null },
+					credits: { enabled: false },
+					series: [{
+						type: "networkgraph", dataLabels: { enabled: true, linkFormat: "" },
+						nodes: [{ id: "core", color: "#DA331A", marker: { radius: 14 } }, { id: "edge1", color: "#F5CA1E" }, { id: "edge2" }],
+						data: [["core", "edge1"], ["core", "edge2"]]
+					}]
+				};
+			});
+		});
 
 		// ---- ECharts load test ----
 		var ecSource = document.getElementById("ecSource");

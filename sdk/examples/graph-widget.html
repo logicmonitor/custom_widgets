@@ -1,7 +1,8 @@
 <!--
-	Example LogicMonitor Text widget that plots an instance graph with Apache ECharts (loaded from jsDelivr by
-	lm-charts.js). Pick a resource, datasource, instance and graph, and the widget draws the graph's lines in a time
-	chart, plus a bar chart comparing each line's average.
+	Example LogicMonitor Text widget that plots an instance graph with lm-charts.js. Pick a resource, datasource,
+	instance and graph, and the widget draws the graph's lines in a time chart, plus a bar chart comparing each line's
+	average. The charts use the portal's own Highcharts when the widget is on a dashboard, and fall back to Apache
+	ECharts (loaded from jsDelivr) otherwise. The status line shows which engine drew them.
 
 	SDK commands this script helps demonstrate:
 	- lm.auth.fromTokens()
@@ -42,7 +43,7 @@
 
 <script>
 	lm.context.onReady(async function () {
-		lm.configure({ widgetName: "ECharts Graph Example" });
+		lm.configure({ widgetName: "Graph Chart Example" });
 		lm.auth.fromTokens();
 
 		var resourceSelect = document.getElementById("resourceSelect");
@@ -92,11 +93,11 @@
 					timeChart.update(series);
 					averages.update(categories);
 				} else {
-					// The first call loads ECharts; update() redraws the same chart instances afterwards...
+					// The first call picks the engine (and loads ECharts if Highcharts isn't reachable); update() redraws the same charts afterwards...
 					timeChart = await lm.charts.timeChart("timeChart", series);
 					averages = await lm.charts.barChart("averages", categories, { name: "Average" });
 				}
-				status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points.";
+				status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + timeChart.engine + ".";
 			} catch (e) {
 				if (requestId !== request) return;
 				status.textContent = "Error: " + e.message;

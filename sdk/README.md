@@ -29,7 +29,7 @@ You spend your time on what the widget shows, not on how it gets its data.
   - [Context helpers](#context-helpers)
   - [Logging](#logging)
   - [Utilities](#utilities)
-- [Charts (ECharts add-on)](#charts-echarts-add-on)
+- [Charts add-on (Highcharts, with ECharts fallback)](#charts-add-on-highcharts-with-echarts-fallback)
 - [Troubleshooting](#troubleshooting)
 
 ## Installation
@@ -95,8 +95,8 @@ These are complete example widgets demonstrating use of the SDK that you can pas
 - [examples/device-list-widget.html](examples/device-list-widget.html) is a minimal widget that lists devices with active alerts using the query builder and `lm.getAlerts`.
 - [examples/device-list-widget2.html](examples/device-list-widget2.html) is a more elaborate version of the above **device-list-widget** example. This widget will display a table of devices in alert status (i.e. alert status is something other than "none"), with columns for a colored icon indicating the highest severity for each device, the device name, and its system info. Each device name will be a link to the device's alert details page.
 - [examples/instance-browser-widget.html](examples/instance-browser-widget.html) is a drill-down widget: choose a resource, then a datasource, and it lists that datasource's instances.
-- [examples/echarts-graph-widget.html](examples/echarts-graph-widget.html) plots an instance graph with Apache ECharts: choose a resource, datasource, instance and graph, and it draws a time chart of the graph's lines plus a bar chart of each line's average. Uses the [Charts add-on](#charts-echarts-add-on).
-- [examples/chart-data-probe.html](examples/chart-data-probe.html) is a diagnostic widget. It checks that ECharts loads and draws in a widget on your portal, and dumps graph, instance and widget data responses.
+- [examples/graph-widget.html](examples/graph-widget.html) plots an instance graph: choose a resource, datasource, instance and graph, and it draws a time chart of the graph's lines plus a bar chart of each line's average, with the portal's Highcharts (or ECharts as a fallback). Uses the [Charts add-on](#charts-add-on-highcharts-with-echarts-fallback).
+- [examples/chart-data-probe.html](examples/chart-data-probe.html) is a diagnostic widget. It reports what the portal's Highcharts offers (version and series types), draws Highcharts and ECharts test charts inside the widget, and dumps graph, instance and widget data responses.
 - [Dashboard_Header_Widget.html](../src/Dashboard_Header_Widget.html) demonstrates use of the SDK to completely restyle a Text widget into a header that's useful for visually separating sections of a dashboard.
 
 A sample LogicMonitor dashboard containing all those examples can be downloaded [here](../Sample%20Dashboards/Widget_SDK_Examples.json). To use it, just download that JSON file to your workstation, then import it to your LogicMonitor portal's Dashboards area.
@@ -1420,9 +1420,9 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 
 </details>
 
-## Charts (ECharts add-on)
+## Charts add-on (Highcharts, with ECharts fallback)
 
-`lm-charts.js` is an optional add-on that plots SDK data with [Apache ECharts](https://echarts.apache.org). It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
+`lm-charts.js` is an optional add-on that plots SDK data. On a dashboard it draws with the portal's own [Highcharts](https://www.highcharts.com), and anywhere Highcharts can't be reached it falls back to [Apache ECharts](https://echarts.apache.org). It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
 
 ```html
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
@@ -1432,7 +1432,7 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 The add-on works in three steps:
 
 1. **Adapters** turn API responses into a small, normalized shape: series for time charts, slices for pie charts, categories for bar charts. They are plain functions that make no requests.
-2. **Renderers** load ECharts into the widget (once) and draw a chart into an element.
+2. **Renderers** pick an engine and draw a chart into an element.
 3. Each renderer returns a **handle** you use to update or remove the chart.
 
 ```html
@@ -1447,20 +1447,35 @@ The add-on works in three steps:
 ```
 
 > [!NOTE]
-> **Read only:** the add-on sends no API requests of its own. It only loads the ECharts script and draws charts.
+> **Read only:** the add-on sends no API requests of its own. At most it loads the ECharts script, and it draws charts.
 
-### License and version
+### Engines and licenses
 
-ECharts is free and open source under the Apache-2.0 license, so it needs no license key and works on any portal, including GovCloud. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`. Once loaded, ECharts makes no network requests.
+- **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_HighCharts`. Because the widget's iframe is same-origin with the dashboard, the add-on uses that copy in place and draws into elements inside your widget. It never downloads Highcharts, and it uses whatever version and modules the portal has.
+- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's Highcharts lacks a module a chart needs (`networkgraph` for network diagrams), the add-on loads ECharts instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
 
-Give each chart container a height (for example `style="height: 300px;"`). ECharts sizes the chart to its container and draws nothing in a container with no height.
+Every handle says which engine drew it (`handle.engine`). [examples/chart-data-probe.html](examples/chart-data-probe.html) shows what your portal's Highcharts offers.
 
-### Loading
+Give each chart container a height (for example `style="height: 300px;"`). Both engines size the chart to its container.
+
+### Engine selection and loading
+
+<details>
+<summary><strong><code>lm.charts.highcharts()</code></strong></summary>
+
+Returns the portal's Highcharts namespace, or `null` when none can be reached. It looks for `window.parent._HighCharts`, then `window._HighCharts`, then `window.Highcharts`, and only accepts an object with a `chart()` function.
+
+```js
+var H = lm.charts.highcharts();
+if (H) lm.info("Highcharts " + H.version + ", networkgraph: " + !!H.seriesTypes.networkgraph);
+```
+
+</details>
 
 <details>
 <summary><strong><code>lm.charts.loadECharts(opts)</code> (async)</strong></summary>
 
-Loads ECharts into the widget's window once, then resolves to the `echarts` namespace. If `window.echarts` is already loaded, it's used as is. Concurrent callers share one load. The renderers call it for you, so you only need it to use ECharts directly.
+Loads ECharts (the fallback engine) into the widget's window once, then resolves to the `echarts` namespace. If `window.echarts` is already loaded, it's used as is. Concurrent callers share one load. The renderers call it when they need ECharts, so you only need it to use ECharts directly.
 
 Sources are tried in order until one works:
 
@@ -1481,10 +1496,16 @@ chart.setOption({ series: [{ type: "gauge", data: [{ value: 72, name: "CPU" }] }
 <details>
 <summary><strong><code>lm.charts.configure(options)</code></strong></summary>
 
-Sets `src` (an ECharts URL to try first, such as a copy you host yourself) or `window` (a replacement window, for tests). Returns `lm.charts`.
+Updates the add-on's settings and returns `lm.charts`.
+
+| Option | Description |
+| --- | --- |
+| `engine` | `auto` (default) uses Highcharts when it can draw the chart and ECharts otherwise. `highcharts` throws an `LMError` instead of falling back. `echarts` always uses ECharts. Each renderer also accepts `engine` for a single chart. |
+| `src` | An ECharts URL to try first, such as a copy you host yourself. |
+| `window` | A replacement window, for tests. |
 
 ```js
-lm.charts.configure({ src: "https://files.example.com/echarts/6.1.0/echarts.min.js" });
+lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts/6.1.0/echarts.min.js" });
 ```
 
 </details>
@@ -1586,29 +1607,35 @@ Every renderer takes `(container, data, opts)`, where `container` is an element 
 
 | Handle member | Description |
 | --- | --- |
-| `chart` | The ECharts instance, for calling its API directly (for example `chart.on("click", fn)`). It stays the same across updates and is `null` after `destroy`. |
-| `update(data)` | Redraws the chart with new data, replacing the previous option. Returns the handle. |
-| `destroy()` | Disposes of the chart and stops watching the container's size. |
+| `engine` | `"highcharts"` or `"echarts"`: which engine drew the chart. |
+| `chart` | That engine's chart object (a Highcharts `Chart` or an ECharts instance), for calling its API directly. It stays the same across updates and is `null` after `destroy`. |
+| `update(data)` | Redraws the chart with new data, replacing the previous series. Returns the handle. |
+| `destroy()` | Removes the chart and stops watching the container's size. |
 
 Common options:
 
 | Option | Description |
 | --- | --- |
-| `echarts` | An ECharts option object merged over the generated one, for anything the add-on doesn't cover (titles, grid, axis formatting). Objects merge; arrays such as `series` replace the generated ones. |
-| `theme` | An ECharts theme name, such as `"dark"`. |
-| `renderer` | `canvas` (default) or `svg`. |
+| `engine` | `auto`, `highcharts` or `echarts` for this chart (see `lm.charts.configure`). |
+| `highcharts` | A Highcharts config merged over the generated one when Highcharts draws the chart. |
+| `echarts` | An ECharts option merged over the generated one when ECharts draws the chart. |
+| `theme` | ECharts only: a theme name, such as `"dark"`. |
+| `renderer` | ECharts only: `canvas` (default) or `svg`. |
 | `autoResize` | Set `false` to stop resizing the chart when its container changes size. |
 | `loader` | Options passed to `loadECharts`. |
 
-Any placeholder text in the container (such as "Loading...") is cleared when the chart is drawn. Drawing a new chart into a container that already holds one disposes of the old chart.
+In both override options, objects merge and arrays such as `series` replace the generated ones. Give both when you need the same change whichever engine draws the chart. Any placeholder text in the container (such as "Loading...") is cleared when the chart is drawn, and drawing a new chart into a container that already holds one removes the old chart.
 
 <details>
 <summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>
 
-Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or a default palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, and the value axis shows the graph's unit. The legend toggles series, and the zoom slider and mouse wheel zoom into the time range. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis name) and `zoom` (`false` hides the zoom slider and wheel zoom).
+Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or a default palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range; with ECharts you use the zoom slider or mouse wheel. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title) and `zoom` (`false` turns zooming off).
 
 ```js
-var chart = await lm.charts.timeChart("chart", series, { echarts: { title: { text: series.title } } });
+var chart = await lm.charts.timeChart("chart", series, {
+	highcharts: { title: { text: series.title } },
+	echarts: { title: { text: series.title } }
+});
 chart.update(lm.charts.fromGraphData(newerGraph));
 ```
 
@@ -1617,7 +1644,7 @@ chart.update(lm.charts.fromGraphData(newerGraph));
 <details>
 <summary><strong><code>lm.charts.pieChart(container, slices, opts)</code> (async)</strong></summary>
 
-Draws a pie chart from slices (`toSlices`, or `fromWidgetData`'s `{ slices }` result), using each slice's color. Extra option: `donut` (`true` for a ring).
+Draws a pie chart from slices (`toSlices`, or `fromWidgetData`'s `{ slices }` result), using each slice's color. Extra options: `donut` (`true` for a ring) and `name` (series name shown in the Highcharts tooltip).
 
 ```js
 await lm.charts.pieChart("chart", [{ id: "up", name: "Up", value: 40, color: lm.getStatusColor("cleared") }], { donut: true });
@@ -1639,12 +1666,12 @@ await lm.charts.barChart("chart", lm.charts.toCategories(series, "avg"), { name:
 <details>
 <summary><strong><code>lm.charts.networkChart(container, network, opts)</code> (async)</strong></summary>
 
-Draws a network diagram from `{ nodes, links }`. Nodes can be dragged, and the diagram can be panned and zoomed.
+Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highcharts draws it only when the portal's copy includes the `networkgraph` module; otherwise `auto` uses ECharts, where the diagram can also be panned and zoomed.
 
 - **Nodes:** `{ id, label or name, color, status, radius }`. Each node is colored by `color`, then by `status` (any value `lm.getStatusColor` accepts), then gray.
 - **Links:** `{ id, from, to, label, color }`.
 
-Extra option: `layout` (`force`, the default, or `circular`).
+Extra option for ECharts: `layout` (`force`, the default, or `circular`).
 
 ```js
 await lm.charts.networkChart("chart", {
@@ -1655,15 +1682,18 @@ await lm.charts.networkChart("chart", {
 
 </details>
 
-### Option builders
+### Config and option builders
 
-`lm.charts.timeChartOption`, `pieChartOption`, `barChartOption` and `networkChartOption` take the same `(data, opts)` arguments as the renderers and return the ECharts option a renderer would use. Use them to adjust an option before drawing it yourself after `loadECharts()`:
+These take the same `(data, opts)` arguments as the renderers and return what a renderer would draw, so you can adjust it and draw the chart yourself:
+
+- **Highcharts configs:** `lm.charts.timeChartConfig`, `pieChartConfig`, `barChartConfig` and `networkChartConfig`.
+- **ECharts options:** `lm.charts.timeChartOption`, `pieChartOption`, `barChartOption` and `networkChartOption`.
 
 ```js
-var echarts = await lm.charts.loadECharts();
-var option = lm.charts.timeChartOption(series);
-option.series.forEach(function (s) { s.smooth = true; });
-echarts.init(document.getElementById("chart")).setOption(option);
+var H = lm.charts.highcharts();
+var config = lm.charts.timeChartConfig(series);
+config.series.forEach(function (s) { s.type = "spline"; });
+if (H) H.chart(document.getElementById("chart"), config);
 ```
 
 ## Troubleshooting
@@ -1677,6 +1707,8 @@ echarts.init(document.getElementById("chart")).setOption(option);
 | `401` or `403` errors | With integrated authentication the SDK uses your own permissions, so the logged-in user may lack access. With a bearer token or LMv1 credentials, check the token's role permissions. Add `logLevel: "debug"` to `lm.configure` to see more detail. |
 | `Invalid verb: DELETE` | `DELETE` is intentionally not enabled in the SDK. |
 | `Could not load ECharts` | Every script source failed, usually because the portal's Content Security Policy or your network blocks `cdn.jsdelivr.net`. Host `echarts.min.js` somewhere allowed and pass it as `src` to `lm.charts.configure`. |
+| Charts use ECharts instead of Highcharts | The portal's Highcharts can't be reached: the widget isn't on a dashboard, or the parent page isn't same-origin. Check `lm.charts.highcharts()` and `lm.context.isEmbedded()`, or run the chart data probe. |
+| A network chart draws with ECharts | The portal's Highcharts doesn't include the `networkgraph` module, so `auto` falls back. The probe lists the available series types. |
 | A chart container stays empty | The container has no height. Give it one, for example `style="height: 300px;"`. |
 | `lm.charts` is undefined | `lm-charts.js` must be loaded after `lm-sdk.js`. |
 | Log messages never reach LM Logs | Forwarding is off by default. Set `logs.enabled` and a `logs.resourceId` that matches a monitored resource. The ingest endpoint needs bearer or LMv1 credentials and might not accept integrated authentication. |
