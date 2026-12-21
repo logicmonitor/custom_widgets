@@ -1644,7 +1644,8 @@ Every renderer takes `(container, data, opts)`, where `container` is an element 
 | `engine` | `"highcharts"` or `"echarts"`: which engine drew the chart. |
 | `chart` | That engine's chart object (a Highcharts `Chart` or an ECharts instance), for calling its API directly. It stays the same across updates and is `null` after `destroy`. |
 | `update(data)` | Redraws the chart with new data, replacing the previous series. Returns the handle. |
-| `destroy()` | Removes the chart and stops watching the container's size. |
+| `refreshEvery(ms, loadData, opts)` | Calls `loadData` every `ms` milliseconds and updates the chart with what it returns. See [Refreshing charts](#refreshing-charts). |
+| `destroy()` | Removes the chart, stops watching the container's size and stops any `refreshEvery` timer. |
 
 Common options:
 
@@ -1667,6 +1668,26 @@ Tooltip values are formatted with `lm.charts.formatValue` (for example "18.15 Mb
 The Highcharts exporting menu (full screen, print, download) is off, because on LogicMonitor dashboards its items show without text and the widget toolbar already offers full screen. Turn it back on with `highcharts: { exporting: { enabled: true } }`.
 
 Charts that are still drawn when the widget's page unloads (for example when the dashboard reloads the widget) are destroyed automatically. With Highcharts, that removes them from the dashboard page's Highcharts.
+
+#### Refreshing charts
+
+The dashboard's refresh interval doesn't redraw Text widgets, so a chart keeps its first data until the widget reloads. To keep it current, give the handle a function that loads fresh data:
+
+```js
+var chart = await lm.charts.timeChart("chart", await loadSeries());
+var refresh = chart.refreshEvery(60000, loadSeries, {
+	onError: function (e) { document.getElementById("status").textContent = "Error: " + e.message; }
+});
+```
+
+`loadData` may return the data or a promise of it, and the chart is updated with the result. Return `undefined` to skip an update, for example when nothing is selected. To update other charts from the same fetch, call their `update` inside `loadData` before returning. [graph-widget.html](examples/graph-widget.html) shows this, reloading a time chart and a bar chart of averages every minute.
+
+- `ms` defaults to 60000 (one minute). Intervals under 5000 are raised to 5000.
+- The next load is scheduled when the previous one finishes, so loads never overlap.
+- While the page is hidden (for example in a background tab), loads wait. A load that came due while the page was hidden runs as soon as it's visible again.
+- If `loadData` throws or rejects, the error goes to `opts.onError` (or `lm.error` when there's none), and the timer keeps running.
+- It returns `{ stop(), refreshNow() }`. `refreshNow()` loads at once and restarts the interval; while a load is running, it returns that load's promise instead of starting another.
+- Calling `refreshEvery` again replaces the previous timer. `destroy()`, drawing a new chart into the same container and unloading the page all stop it, and a load that finishes after that is ignored.
 
 <details>
 <summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>

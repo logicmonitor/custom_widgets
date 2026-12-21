@@ -2,9 +2,11 @@
 	Example LogicMonitor Text widget that plots an instance graph with lm-charts.js. Pick a resource, datasource,
 	instance and graph, and the widget draws the graph's lines in a time chart, plus a bar chart comparing each line's
 	average. The charts use the portal's own Highcharts when the widget is on a dashboard, and fall back to Apache
-	ECharts (loaded from jsDelivr) otherwise. The status line shows which engine drew them.
+	ECharts (loaded from jsDelivr) otherwise. The status line shows which engine drew them. Both charts reload the
+	current selection every minute.
 
 	SDK commands this script helps demonstrate:
+	- handle.refreshEvery()
 	- lm.auth.fromTokens()
 	- lm.charts.barChart()
 	- lm.charts.fromGraphData()
@@ -74,22 +76,39 @@
 			select.disabled = !options.length;
 		}
 
+		// Fetches the selected graph over the selected range ending now, as series for the charts. Returns undefined when
+		// nothing is selected, or when the user picks something else before the data arrives...
+		async function loadSeries() {
+			var requestId = request;
+			if (!instanceSelect.value || !graphSelect.value) return undefined;
+			var end = Math.floor(Date.now() / 1000);
+			var graph = await lm.getGraphData(resourceSelect.value, datasourceSelect.value, instanceSelect.value, graphSelect.value, {
+				start: end - Number(rangeSelect.value), end: end
+			});
+			if (requestId !== request) return undefined;
+			// Convert the graph's timestamps and lines into series once, then feed both charts...
+			return lm.charts.fromGraphData(graph);
+		}
+
+		function showStatus(series) {
+			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + timeChart.engine + ", updated " + new Date().toLocaleTimeString() + ".";
+		}
+
+		function showError(e) {
+			status.textContent = "Error: " + e.message;
+			lm.error(e);
+		}
+
 		async function drawGraph() {
 			var requestId = ++request;
 			if (!instanceSelect.value || !graphSelect.value) return;
 			status.textContent = "Loading graph data...";
 			try {
-				var end = Math.floor(Date.now() / 1000);
-				var graph = await lm.getGraphData(resourceSelect.value, datasourceSelect.value, instanceSelect.value, graphSelect.value, {
-					start: end - Number(rangeSelect.value), end: end
-				});
-				// Ignore this result if the user picked something else in the meantime...
-				if (requestId !== request) return;
+				var series = await loadSeries();
+				if (!series) return;
 
 				// lm.charts.configure({ engine: "echarts" });
 
-				// Convert the graph's timestamps and lines into series once, then feed both charts...
-				var series = lm.charts.fromGraphData(graph);
 				var categories = lm.charts.toCategories(series, "avg");
 				if (timeChart) {
 					timeChart.update(series);
@@ -98,12 +117,20 @@
 					// The first call picks the engine (and loads ECharts if Highcharts isn't reachable); update() redraws the same charts afterwards...
 					timeChart = await lm.charts.timeChart("timeChart", series);
 					averages = await lm.charts.barChart("averages", categories, { name: "Average" });
+
+					// Text widgets aren't redrawn by the dashboard's refresh interval, so reload the current selection every
+					// minute. One fetch feeds both charts: refreshEvery updates the time chart with the returned series...
+					timeChart.refreshEvery(60000, async function () {
+						var latest = await loadSeries();
+						if (!latest) return undefined;
+						averages.update(lm.charts.toCategories(latest, "avg"));
+						showStatus(latest);
+						return latest;
+					}, { onError: showError });
 				}
-				status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + timeChart.engine + ".";
+				showStatus(series);
 			} catch (e) {
-				if (requestId !== request) return;
-				status.textContent = "Error: " + e.message;
-				lm.error(e);
+				if (requestId === request) showError(e);
 			}
 		}
 

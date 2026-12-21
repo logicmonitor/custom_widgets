@@ -727,3 +727,192 @@ test('renderers color series without their own color from the palette, with per-
 	assert.deepStrictEqual(option.color, ['#0000ff']);
 	assert.deepStrictEqual(option.series.map((s) => s.lineStyle.color), ['#0000ff', '#00D6FF']);
 });
+
+// ------------------------------------------------------------
+// handle.refreshEvery...
+
+const refreshSeries = { series: [{ name: 'A' }], values: [[1, 1]] };
+
+// Lets pending promise callbacks run (setImmediate isn't mocked)...
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * Enables mock setTimeout and draws a Highcharts time chart in a fake window whose document can be hidden.
+ *
+ * @returns {object} handle, chart, lm, win, elements and the document's listeners.
+ */
+async function refreshSetup(t) {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const H = stubHighcharts();
+	const { win, elements } = makeWindow({ parent: { _Highcharts: H } });
+	const listeners = {};
+	Object.assign(win.document, {
+		hidden: false,
+		addEventListener: (type, fn) => { listeners[type] = fn; },
+		removeEventListener: (type, fn) => { if (listeners[type] === fn) delete listeners[type]; }
+	});
+	elements.a = {};
+	const lm = makeLM(win);
+	const handle = await lm.charts.timeChart('a', refreshSeries, { autoResize: false });
+	return { handle, chart: handle.chart, lm, win, elements, listeners };
+}
+
+async function advance(t, ms) {
+	t.mock.timers.tick(ms);
+	await flush();
+}
+
+test('refreshEvery loads data every interval and updates the chart, skipping undefined results', async (t) => {
+	const { handle, chart } = await refreshSetup(t);
+	let calls = 0;
+	handle.refreshEvery(1000, () => { calls++; return calls === 2 ? undefined : refreshSeries; });
+
+	// Intervals below 5 seconds are raised to 5 seconds...
+	await advance(t, 4999);
+	assert.strictEqual(calls, 0);
+	await advance(t, 1);
+	assert.strictEqual(calls, 1);
+	assert.strictEqual(chart.updates.length, 1);
+	await advance(t, 5000);
+	assert.strictEqual(calls, 2);
+	assert.strictEqual(chart.updates.length, 1);
+	await advance(t, 5000);
+	assert.strictEqual(calls, 3);
+	assert.strictEqual(chart.updates.length, 2);
+	assert.throws(() => handle.refreshEvery(5000), (e) => e instanceof lmDefault.LMError && /loadData function/.test(e.message));
+});
+
+test('refreshEvery defaults to 60 seconds', async (t) => {
+	const { handle } = await refreshSetup(t);
+	let calls = 0;
+	handle.refreshEvery(undefined, () => { calls++; return refreshSeries; });
+	await advance(t, 59999);
+	assert.strictEqual(calls, 0);
+	await advance(t, 1);
+	assert.strictEqual(calls, 1);
+});
+
+test('refreshEvery never overlaps loads, and refreshNow shares a load in flight', async (t) => {
+	const { handle, chart } = await refreshSetup(t);
+	let calls = 0;
+	let finish;
+	const refresh = handle.refreshEvery(5000, () => { calls++; return new Promise((resolve) => { finish = resolve; }); });
+
+	await advance(t, 5000);
+	assert.strictEqual(calls, 1);
+	const pending = refresh.refreshNow();
+	assert.strictEqual(refresh.refreshNow(), pending);
+	await advance(t, 20000);
+	assert.strictEqual(calls, 1);
+	finish(refreshSeries);
+	await pending;
+	assert.strictEqual(chart.updates.length, 1);
+	// The next run is scheduled after the load finishes...
+	await advance(t, 4999);
+	assert.strictEqual(calls, 1);
+	await advance(t, 1);
+	assert.strictEqual(calls, 2);
+});
+
+test('refreshEvery reports errors and keeps running', async (t) => {
+	const { handle, chart } = await refreshSetup(t);
+	const errors = [];
+	let calls = 0;
+	handle.refreshEvery(5000, () => {
+		calls++;
+		if (calls === 1) throw new Error('boom');
+		if (calls === 2) return Promise.reject(new Error('later'));
+		return refreshSeries;
+	}, { onError: (e) => { errors.push(e.message); throw new Error('handler failed'); } });
+
+	await advance(t, 5000);
+	await advance(t, 5000);
+	await advance(t, 5000);
+	assert.deepStrictEqual(errors, ['boom', 'later']);
+	assert.strictEqual(chart.updates.length, 1);
+
+	// Without onError the error is logged, and the timer still continues...
+	let quiet = 0;
+	handle.refreshEvery(5000, () => { quiet++; throw new Error('logged'); });
+	await advance(t, 5000);
+	await advance(t, 5000);
+	assert.strictEqual(quiet, 2);
+});
+
+test('refreshEvery pauses while the page is hidden and catches up when it is visible again', async (t) => {
+	const { handle, win, listeners } = await refreshSetup(t);
+	let calls = 0;
+	handle.refreshEvery(5000, () => { calls++; return refreshSeries; });
+	win.document.hidden = true;
+	await advance(t, 15000);
+	assert.strictEqual(calls, 0);
+
+	win.document.hidden = false;
+	listeners.visibilitychange();
+	await flush();
+	assert.strictEqual(calls, 1);
+	// Becoming visible again without an overdue run doesn't load...
+	listeners.visibilitychange();
+	await flush();
+	assert.strictEqual(calls, 1);
+	await advance(t, 5000);
+	assert.strictEqual(calls, 2);
+});
+
+test('refreshEvery stops with stop(), a replacement timer, destroy() and a redraw, and ignores late loads', async (t) => {
+	const { handle, chart, lm, elements, listeners } = await refreshSetup(t);
+	let first = 0;
+	const refresh = handle.refreshEvery(5000, () => { first++; return refreshSeries; });
+	refresh.stop();
+	refresh.stop();
+	assert.strictEqual(listeners.visibilitychange, undefined);
+	await advance(t, 10000);
+	assert.strictEqual(first, 0);
+	assert.strictEqual(await refresh.refreshNow(), undefined);
+	assert.strictEqual(first, 0);
+
+	// A new refreshEvery replaces the previous timer...
+	let replaced = 0;
+	let second = 0;
+	handle.refreshEvery(5000, () => { replaced++; return refreshSeries; });
+	handle.refreshEvery(5000, () => { second++; return refreshSeries; });
+	await advance(t, 5000);
+	assert.deepStrictEqual([replaced, second], [0, 1]);
+
+	// A load that finishes after stop() is ignored...
+	let finish;
+	let lateCalls = 0;
+	const late = handle.refreshEvery(5000, () => { lateCalls++; return new Promise((resolve) => { finish = resolve; }); });
+	const pending = late.refreshNow();
+	await flush();
+	late.stop();
+	finish(refreshSeries);
+	await pending;
+	assert.strictEqual(lateCalls, 1);
+	assert.strictEqual(chart.updates.length, 1);
+	// A refresh stopped before its load starts never calls loadData...
+	let skipped = 0;
+	const early = handle.refreshEvery(5000, () => { skipped++; return refreshSeries; });
+	const started = early.refreshNow();
+	early.stop();
+	await started;
+	assert.strictEqual(skipped, 0);
+
+	// destroy() stops the timer...
+	let destroyed = 0;
+	handle.refreshEvery(5000, () => { destroyed++; return refreshSeries; });
+	handle.destroy();
+	await advance(t, 10000);
+	assert.strictEqual(destroyed, 0);
+	assert.strictEqual(listeners.visibilitychange, undefined);
+	assert.strictEqual(await handle.refreshEvery(5000, () => refreshSeries).refreshNow(), undefined);
+
+	// Drawing a new chart into the same container destroys the old handle and its timer...
+	const next = await lm.charts.timeChart(elements.a, refreshSeries, { autoResize: false });
+	let redrawn = 0;
+	next.refreshEvery(5000, () => { redrawn++; return refreshSeries; });
+	await lm.charts.timeChart(elements.a, refreshSeries, { autoResize: false });
+	await advance(t, 10000);
+	assert.strictEqual(redrawn, 0);
+	assert.strictEqual(next.chart, null);
+});

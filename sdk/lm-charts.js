@@ -19,6 +19,10 @@
 
 	var PINNED_ECHARTS_URL = 'https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js';
 
+	// handle.refreshEvery() intervals, in milliseconds...
+	var DEFAULT_REFRESH_MS = 60000;
+	var MIN_REFRESH_MS = 5000;
+
 	var DEFAULT_COLORS = ['#2196F3', '#4CAF50', '#FF9800', '#9C27B0', '#F44336', '#00BCD4', '#795548', '#607D8B', '#CDDC39', '#E91E63'];
 
 	/**
@@ -993,15 +997,104 @@
 			});
 		}
 
+		/**
+		 * Runs loadData every ms milliseconds and passes its result to handle.update(). The next run is scheduled
+		 * only after the current one finishes, runs are skipped while the page is hidden (an overdue run happens as
+		 * soon as it's visible again), and results that arrive after stop() or destroy() are ignored.
+		 *
+		 * @returns {{stop: Function, refreshNow: Function}} Controller.
+		 */
+		function startRefresh(handle, ms, loadData, opts) {
+			var o = opts || {};
+			var interval = Math.max(MIN_REFRESH_MS, toNumber(ms) || DEFAULT_REFRESH_MS);
+			var w = win();
+			var setTimer = typeof w.setTimeout === 'function' ? w.setTimeout.bind(w) : setTimeout;
+			var clearTimer = typeof w.clearTimeout === 'function' ? w.clearTimeout.bind(w) : clearTimeout;
+			var doc = w.document;
+			var listens = !!(doc && typeof doc.addEventListener === 'function');
+			var timer = null;
+			var running = null;
+			var overdue = false;
+			var stopped = !handle.chart;
+			var controller = {};
+
+			function hidden() {
+				return !!(doc && doc.hidden);
+			}
+
+			function schedule() {
+				if (!stopped) timer = setTimer(tick, interval);
+			}
+
+			function tick() {
+				timer = null;
+				if (hidden()) overdue = true;
+				else controller.refreshNow();
+			}
+
+			function onVisibilityChange() {
+				if (overdue && !hidden()) controller.refreshNow();
+			}
+
+			function report(e) {
+				try {
+					if (o.onError) o.onError(e);
+					else lm.error('Chart refresh failed: ' + (e && e.message ? e.message : e));
+				} catch (ignored) {
+					/* a failing error handler must not stop the timer... */
+				}
+			}
+
+			controller.refreshNow = function () {
+				if (stopped) return Promise.resolve();
+				if (running) return running;
+				clearTimer(timer);
+				timer = null;
+				overdue = false;
+				running = Promise.resolve().then(function () { return stopped ? undefined : loadData(); }).then(function (data) {
+					if (!stopped && handle.chart && data !== undefined) handle.update(data);
+				}).catch(function (e) {
+					if (!stopped) report(e);
+				}).then(function () {
+					running = null;
+					if (!handle.chart) controller.stop();
+					else schedule();
+				});
+				return running;
+			};
+
+			controller.stop = function () {
+				if (stopped) return;
+				stopped = true;
+				clearTimer(timer);
+				timer = null;
+				if (listens) doc.removeEventListener('visibilitychange', onVisibilityChange);
+			};
+
+			if (!stopped) {
+				if (listens) doc.addEventListener('visibilitychange', onVisibilityChange);
+				schedule();
+			}
+			return controller;
+		}
+
 		function makeHandle(engine, chart, el, o, apply, resize, dispose) {
 			var stopObserving = function () {};
+			var refresher = null;
 			var handle = { engine: engine, chart: chart };
 			handle.update = function (input) {
 				if (handle.chart) apply(handle.chart, input);
 				return handle;
 			};
+			handle.refreshEvery = function (ms, loadData, opts) {
+				if (typeof loadData !== 'function') throw fail('refreshEvery needs a loadData function.');
+				if (refresher) refresher.stop();
+				refresher = startRefresh(handle, ms, loadData, opts);
+				return refresher;
+			};
 			handle.destroy = function () {
 				handles.delete(handle);
+				if (refresher) refresher.stop();
 				stopObserving();
 				if (handle.chart) {
 					try {
