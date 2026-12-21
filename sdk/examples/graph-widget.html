@@ -2,7 +2,7 @@
 	Example LogicMonitor Text widget that shows an instance graph in every visualization lm-charts.js offers. Pick a
 	resource, datasource, instance and graph, and the widget draws the fetched data as line, area and column graphs, bar
 	charts of each line's average and latest value, pie and donut charts, a gauge per line and, when the chart engine
-	supports it, a network diagram of the instance and its lines. The charts use the portal's own Highcharts when the
+	supports them, a speedometer per line and a network diagram of the instance and its lines. The charts use the portal's own Highcharts when the
 	widget is on a dashboard, and fall back to Apache ECharts (loaded from jsDelivr) otherwise. The status line shows
 	which engine drew them. The charts reload the current selection every minute.
 
@@ -12,6 +12,7 @@
 	- lm.charts.barChart()
 	- lm.charts.formatValue()
 	- lm.charts.fromGraphData()
+	- lm.charts.gaugeChart()
 	- lm.charts.highcharts()
 	- lm.charts.networkChart()
 	- lm.charts.palette()
@@ -71,13 +72,24 @@
 			return categories.filter(function (c) { return c.value > 0; });
 		}
 
-		// One half-ring gauge per line, drawn as a half donut so it works without Highcharts' gauge modules. The arc
-		// runs from 0 to 100 for percentages, otherwise to the line's peak over the selected range...
+		// Gauge scales run from 0 to 100 for percentages, otherwise to the line's peak over the selected range...
+		function gaugeMax(series, s) {
+			return series.unit === "%" ? 100 : Math.max(s.max || 0, s.last) || 1;
+		}
+
+		// One speedometer per line, with green, yellow and red bands at 60% and 80% of its scale...
+		function speedometerParts(series) {
+			return series.series.filter(function (s) { return s.last !== null && s.last !== undefined; }).map(function (s) {
+				return { chart: "gaugeChart", height: 200, width: 260, data: { value: s.last, name: s.name, min: 0, max: gaugeMax(series, s) }, opts: { unit: series.unit } };
+			});
+		}
+
+		// One half-ring gauge per line, drawn as a half donut so it works without Highcharts' gauge modules...
 		function gaugeParts(series) {
 			var palette = lm.charts.palette();
 			return series.series.map(function (s, i) {
 				if (s.last === null || s.last === undefined) return null;
-				var max = series.unit === "%" ? 100 : Math.max(s.max || 0, s.last) || 1;
+				var max = gaugeMax(series, s);
 				var value = Math.max(0, Math.min(s.last, max));
 				var arc = [
 					{ id: "value", name: s.name, value: value, color: s.color || palette[i % palette.length] },
@@ -149,6 +161,7 @@
 				return [{ chart: "pieChart", height: 260, data: positive(lm.charts.toCategories(s, "avg")), opts: { name: "Average", unit: s.unit, donut: true } }];
 			} },
 			{ title: "Gauges: latest values", redraw: true, parts: gaugeParts },
+			{ title: "Speedometers: latest values", seriesType: "gauge", parts: speedometerParts },
 			{ title: "Network diagram: the graph and its lines", seriesType: "networkgraph", parts: networkParts }
 		];
 

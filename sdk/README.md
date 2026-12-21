@@ -1452,7 +1452,7 @@ The add-on works in three steps:
 ### Engines and licenses
 
 - **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_Highcharts` (a Highmaps build, which includes the core Highcharts chart API). Because the widget's iframe is same-origin with the dashboard, the add-on uses that copy in place and draws into elements inside your widget. It never downloads Highcharts, and it uses whatever version and series types the portal's build has.
-- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, or `networkgraph` for network diagrams), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
+- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, `networkgraph` for network diagrams, or `gauge` for speedometers), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
 
 Every handle says which engine drew it (`handle.engine`). [examples/chart-data-probe.html](examples/chart-data-probe.html) shows what your portal's Highcharts offers.
 
@@ -1745,12 +1745,32 @@ await lm.charts.networkChart("chart", {
 
 </details>
 
+<details>
+<summary><strong><code>lm.charts.gaugeChart(container, gauge, opts)</code> (async)</strong></summary>
+
+Draws a speedometer: a half circle with colored bands, a needle, and the value and name below it. `gauge` is a value, or `{ value, name, min, max }`. Highcharts draws it only when the portal's copy includes the `gauge` series type (from `highcharts-more`); otherwise `auto` uses ECharts.
+
+- **Scale:** from the gauge object's `min` and `max`, then the `min` and `max` options, then 0 to 100. The needle stops at the ends of the scale, while the label shows the actual value. A missing value shows "-" with the needle at the minimum.
+- **Bands:** the `bands` option, `[{ from, to, color }]`. By default the scale is green to 60%, yellow to 80% and red to the end. `bands: false` draws none. Parts of the scale without a band are gray.
+
+Extra options: `unit` (for the value and tooltip, such as `"%"`) and `name` (used when the gauge object has none).
+
+```js
+var gauge = await lm.charts.gaugeChart("chart", { value: 72.4, name: "CPU Busy" }, {
+	unit: "%",
+	bands: [{ from: 0, to: 70, color: "#55BF3B" }, { from: 90, to: 100, color: "#DF5353" }]
+});
+gauge.update({ value: 81.2, name: "CPU Busy" });
+```
+
+</details>
+
 ### Config and option builders
 
 These take the same `(data, opts)` arguments as the renderers and return what a renderer would draw, so you can adjust it and draw the chart yourself:
 
-- **Highcharts configs:** `lm.charts.timeChartConfig`, `pieChartConfig`, `barChartConfig` and `networkChartConfig`.
-- **ECharts options:** `lm.charts.timeChartOption`, `pieChartOption`, `barChartOption` and `networkChartOption`.
+- **Highcharts configs:** `lm.charts.timeChartConfig`, `pieChartConfig`, `barChartConfig`, `networkChartConfig` and `gaugeChartConfig`.
+- **ECharts options:** `lm.charts.timeChartOption`, `pieChartOption`, `barChartOption`, `networkChartOption` and `gaugeChartOption`.
 
 ```js
 var H = lm.charts.highcharts();

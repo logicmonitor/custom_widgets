@@ -344,6 +344,50 @@
 		return e;
 	}
 
+	// Gauge colors: the Highcharts speedometer demo's green, yellow and red bands, the track behind them, and the needle...
+	var GAUGE_BAND_COLORS = ['#55BF3B', '#DDDF0D', '#DF5353'];
+	var GAUGE_TRACK_COLOR = '#E0E0E0';
+	var GAUGE_NEEDLE_COLOR = '#606060';
+
+	/**
+	 * Normalizes gauge input for the gauge builders. The scale comes from the gauge object, then opts, then 0 to 100.
+	 * Without bands, the scale gets green, yellow and red bands from 0-60%, 60-80% and 80-100%; bands: false draws none.
+	 *
+	 * @param {number|object} gauge - A value, or { value, name, min, max }.
+	 * @param {object} o - Builder options (min, max, name, bands).
+	 * @returns {{value: number|null, needle: number, name: string, min: number, max: number, bands: Array<object>}}
+	 *   The value (null for no data), the needle position (the value kept on the scale), and bands sorted by start.
+	 */
+	function normalizeGauge(gauge, o) {
+		var g = isPlainObject(gauge) ? gauge : { value: gauge };
+		var min = toNumber(g.min);
+		if (min === null) min = toNumber(o.min) !== null ? toNumber(o.min) : 0;
+		var max = toNumber(g.max);
+		if (max === null) max = toNumber(o.max) !== null ? toNumber(o.max) : 100;
+		if (max <= min) max = min + 1;
+		var clamp = function (v) { return Math.min(max, Math.max(min, v)); };
+		var value = toNumber(g.value);
+		var bands = o.bands === false ? [] : (Array.isArray(o.bands) ? o.bands : [0, 0.6, 0.8].map(function (start, i, starts) {
+			return { from: min + (max - min) * start, to: min + (max - min) * (starts[i + 1] || 1), color: GAUGE_BAND_COLORS[i] };
+		}));
+		return {
+			value: value,
+			needle: value === null ? min : clamp(value),
+			name: String(g.name || g.label || o.name || ''),
+			min: min,
+			max: max,
+			bands: bands.map(function (b, i) {
+				var from = toNumber(b.from);
+				var to = toNumber(b.to);
+				return {
+					from: clamp(from === null ? min : from),
+					to: clamp(to === null ? max : to),
+					color: normalizeColor(b.color) || GAUGE_BAND_COLORS[i % GAUGE_BAND_COLORS.length]
+				};
+			}).filter(function (b) { return b.to > b.from; }).sort(function (a, b) { return a.from - b.from; })
+		};
+	}
+
 	// ------------------------------------------------------------
 	// ECharts option builders (pure)...
 
@@ -513,6 +557,54 @@
 		return withEChartsPalette({ tooltip: {}, series: [series] }, o);
 	}
 
+	/**
+	 * Builds an ECharts speedometer gauge option: a half circle with colored bands, a needle and the value below it.
+	 * The needle stops at the ends of the scale, while the label shows the actual value.
+	 *
+	 * @param {number|object} gauge - A value, or { value, name, min, max }.
+	 * @param {object} [opts] - min (default 0), max (default 100), name, unit (for the value and scale labels), bands
+	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none).
+	 * @returns {object} ECharts option.
+	 */
+	function gaugeChartOption(gauge, opts) {
+		var o = opts || {};
+		var g = normalizeGauge(gauge, o);
+		var span = g.max - g.min;
+		// ECharts colors the scale with stops ([end fraction, color]); gaps between bands show the track...
+		var stops = [];
+		var pos = g.min;
+		g.bands.forEach(function (b) {
+			if (b.to <= pos) return;
+			if (b.from > pos) stops.push([(b.from - g.min) / span, GAUGE_TRACK_COLOR]);
+			stops.push([(b.to - g.min) / span, b.color]);
+			pos = b.to;
+		});
+		if (pos < g.max) stops.push([1, GAUGE_TRACK_COLOR]);
+		return {
+			tooltip: { formatter: function () { return (g.name ? g.name + ': ' : '') + formatValue(g.value, o.unit); } },
+			series: [{
+				id: 'series0',
+				type: 'gauge',
+				min: g.min,
+				max: g.max,
+				startAngle: 180,
+				endAngle: 0,
+				center: ['50%', '75%'],
+				radius: '100%',
+				splitNumber: 5,
+				axisLine: { lineStyle: { width: 18, color: stops } },
+				axisTick: { distance: -18, length: 6, lineStyle: { color: '#fff', width: 1 } },
+				splitLine: { distance: -18, length: 18, lineStyle: { color: '#fff', width: 2 } },
+				axisLabel: { distance: 24, fontSize: 11, formatter: function (v) { return formatValue(v); } },
+				pointer: { length: '60%', width: 6, itemStyle: { color: GAUGE_NEEDLE_COLOR } },
+				anchor: { show: true, size: 12, itemStyle: { color: GAUGE_NEEDLE_COLOR } },
+				title: { offsetCenter: [0, '42%'], fontSize: 12 },
+				detail: { offsetCenter: [0, '22%'], fontSize: 18, fontWeight: 'bold', formatter: function () { return formatValue(g.value, o.unit); } },
+				data: [{ value: g.needle, name: g.name }]
+			}]
+		};
+	}
+
 	// ------------------------------------------------------------
 	// Highcharts config builders (pure)...
 
@@ -665,6 +757,61 @@
 		});
 	}
 
+	/**
+	 * Builds a Highcharts speedometer gauge config: a half circle with colored bands, a needle and the value below it.
+	 * Needs the Highcharts "gauge" series type (highcharts-more). The needle stops at the ends of the scale, while the
+	 * label shows the actual value.
+	 *
+	 * @param {number|object} gauge - A value, or { value, name, min, max }.
+	 * @param {object} [opts] - min (default 0), max (default 100), name, unit (for the value and scale labels), bands
+	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none).
+	 * @returns {object} Highcharts config.
+	 */
+	function gaugeChartConfig(gauge, opts) {
+		var o = opts || {};
+		var g = normalizeGauge(gauge, o);
+		var text = formatValue(g.value, o.unit);
+		var plotBands = [{ from: g.min, to: g.max, color: GAUGE_TRACK_COLOR, thickness: 18 }].concat(g.bands.map(function (b) {
+			return { from: b.from, to: b.to, color: b.color, thickness: 18 };
+		}));
+		return deepMerge(highchartsBase(o), {
+			chart: { type: 'gauge', plotBackgroundColor: null, plotBorderWidth: 0, plotShadow: false },
+			pane: { startAngle: -90, endAngle: 89.9, background: null, center: ['50%', '75%'], size: '110%' },
+			tooltip: { formatter: function () { return (g.name ? g.name + ': ' : '') + '<b>' + text + '</b>'; } },
+			yAxis: {
+				min: g.min,
+				max: g.max,
+				tickPixelInterval: 72,
+				tickPosition: 'inside',
+				tickColor: '#FFFFFF',
+				tickLength: 18,
+				tickWidth: 2,
+				minorTicks: false,
+				minorTickInterval: null,
+				lineWidth: 0,
+				labels: { distance: -32, formatter: function () { return formatValue(this.value); } },
+				plotBands: plotBands
+			},
+			series: [{
+				id: 'series0',
+				type: 'gauge',
+				name: g.name || 'Value',
+				data: [g.needle],
+				wrap: false,
+				dataLabels: {
+					borderWidth: 0,
+					y: 12,
+					formatter: function () {
+						var name = g.name ? '<br/><span style="font-size:12px;font-weight:normal">' + g.name + '</span>' : '';
+						return '<span style="font-size:18px">' + text + '</span>' + name;
+					}
+				},
+				dial: { radius: '50%', backgroundColor: GAUGE_NEEDLE_COLOR, baseWidth: 10, baseLength: '0%', rearLength: '0%' },
+				pivot: { backgroundColor: GAUGE_NEEDLE_COLOR, radius: 6 }
+			}]
+		});
+	}
+
 	// LogicMonitor's dashboard page exposes its build as window._Highcharts; the other names are accepted as well...
 	var HIGHCHARTS_GLOBALS = ['_Highcharts', '_HighCharts', 'Highcharts'];
 
@@ -799,19 +946,22 @@
 			networkChartOption: function (network, opts) {
 				return networkChartOption(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
 			},
+			gaugeChartOption: gaugeChartOption,
 			timeChartConfig: timeChartConfig,
 			pieChartConfig: pieChartConfig,
 			barChartConfig: barChartConfig,
 			networkChartConfig: function (network, opts) {
 				return networkChartConfig(network, deepMerge({ statusColor: lm.getStatusColor }, opts || {}));
-			}
+			},
+			gaugeChartConfig: gaugeChartConfig
 		};
 
 		var builders = {
 			time: { highcharts: timeChartConfig, echarts: timeChartOption },
 			pie: { highcharts: pieChartConfig, echarts: pieChartOption },
 			bar: { highcharts: barChartConfig, echarts: barChartOption },
-			network: { highcharts: charts.networkChartConfig, echarts: charts.networkChartOption }
+			network: { highcharts: charts.networkChartConfig, echarts: charts.networkChartOption },
+			gauge: { highcharts: gaugeChartConfig, echarts: gaugeChartOption }
 		};
 
 		function win() {
@@ -1213,6 +1363,19 @@
 			return render('network', container, network, opts);
 		};
 
+		/**
+		 * Draws a speedometer gauge from a value or { value, name, min, max }. Uses ECharts under engine "auto" when the
+		 * portal's Highcharts has no gauge series type (highcharts-more).
+		 *
+		 * @param {string|Element} container - Element or element id.
+		 * @param {number|object} gauge - A value, or { value, name, min, max }.
+		 * @param {object} [opts] - gaugeChartConfig/gaugeChartOption options plus the common renderer options.
+		 * @returns {Promise<object>} Chart handle.
+		 */
+		charts.gaugeChart = function (container, gauge, opts) {
+			return render('gauge', container, gauge, opts);
+		};
+
 		return charts;
 	}
 
@@ -1249,10 +1412,12 @@
 		pieChartOption: pieChartOption,
 		barChartOption: barChartOption,
 		networkChartOption: networkChartOption,
+		gaugeChartOption: gaugeChartOption,
 		timeChartConfig: timeChartConfig,
 		pieChartConfig: pieChartConfig,
 		barChartConfig: barChartConfig,
 		networkChartConfig: networkChartConfig,
+		gaugeChartConfig: gaugeChartConfig,
 		highcharts: function () { return findHighcharts(root); }
 	};
 

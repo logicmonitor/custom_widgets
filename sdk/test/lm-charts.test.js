@@ -481,6 +481,55 @@ test('networkChartConfig builds networkgraph nodes and links, coloring nodes by 
 	assert.strictEqual(charts.networkChartConfig({ nodes: [{ id: 'x', status: 'critical' }] }).series[0].nodes[0].color, '#9E9E9E');
 });
 
+test('gauge builders keep the needle on the scale, label the actual value and color the scale with bands', () => {
+	const opt = charts.gaugeChartOption({ value: 250, name: 'CPU' }, { max: 200, unit: '%' });
+	const series = opt.series[0];
+	assert.strictEqual(series.type, 'gauge');
+	assert.deepStrictEqual([series.min, series.max, series.startAngle, series.endAngle], [0, 200, 180, 0]);
+	assert.deepStrictEqual(series.data, [{ value: 200, name: 'CPU' }]);
+	assert.strictEqual(series.detail.formatter(), '250%');
+	assert.strictEqual(opt.tooltip.formatter(), 'CPU: 250%');
+	assert.deepStrictEqual(series.axisLine.lineStyle.color, [[0.6, '#55BF3B'], [0.8, '#DDDF0D'], [1, '#DF5353']]);
+
+	// Gaps between bands show the track, and bands are kept on the scale and sorted...
+	const banded = charts.gaugeChartOption(5, { min: 0, max: 10, bands: [{ from: 8, to: 20, color: 'f00' }, { from: 2, to: 4, color: '#0f0' }] });
+	assert.deepStrictEqual(banded.series[0].axisLine.lineStyle.color, [[0.2, '#E0E0E0'], [0.4, '#0f0'], [0.8, '#E0E0E0'], [1, '#f00']]);
+	assert.deepStrictEqual(charts.gaugeChartOption(5, { bands: false }).series[0].axisLine.lineStyle.color, [[1, '#E0E0E0']]);
+	// No data puts the needle at the minimum; the gauge object's scale wins over opts, and a bad scale is fixed...
+	const empty = charts.gaugeChartOption({ value: 'No Data', min: 10, max: 10 }, { min: 0, max: 50 }).series[0];
+	assert.deepStrictEqual([empty.min, empty.max, empty.data[0].value, empty.detail.formatter()], [10, 11, 10, '-']);
+
+	const cfg = charts.gaugeChartConfig({ value: -5, name: 'CPU' }, { unit: '%' });
+	assert.strictEqual(cfg.chart.type, 'gauge');
+	assert.deepStrictEqual(cfg.series[0].data, [0]);
+	assert.strictEqual(cfg.series[0].type, 'gauge');
+	assert.match(cfg.series[0].dataLabels.formatter(), /-5%.*CPU/);
+	assert.deepStrictEqual(cfg.yAxis.plotBands.map((b) => [b.from, b.to, b.color]), [
+		[0, 100, '#E0E0E0'], [0, 60, '#55BF3B'], [60, 80, '#DDDF0D'], [80, 100, '#DF5353']
+	]);
+	assert.strictEqual(cfg.yAxis.labels.formatter.call({ value: 2500 }), '2.5k');
+	assert.strictEqual(cfg.exporting.enabled, false);
+});
+
+test('gaugeChart falls back to ECharts without the Highcharts gauge series type, and updates with a new value', async () => {
+	const H = stubHighcharts();
+	const { win, elements } = makeWindow({ parent: { _Highcharts: H } });
+	win.echarts = stubECharts();
+	elements.a = {};
+	const lm = makeLM(win);
+
+	const ec = await lm.charts.gaugeChart('a', 42, { autoResize: false });
+	assert.strictEqual(ec.engine, 'echarts');
+	ec.update({ value: 50, name: 'Load' });
+	assert.deepStrictEqual(ec.chart.calls[1].option.series[0].data, [{ value: 50, name: 'Load' }]);
+	await assert.rejects(lm.charts.gaugeChart('a', 1, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /has no gauge series type/.test(e.message));
+
+	H.seriesTypes.gauge = {};
+	const hc = await lm.charts.gaugeChart('a', 42, { autoResize: false });
+	assert.strictEqual(hc.engine, 'highcharts');
+	assert.deepStrictEqual(hc.chart.config.series[0].data, [42]);
+});
+
 test('highcharts() checks the parent window first, for _Highcharts, _HighCharts and Highcharts', () => {
 	const parentH = stubHighcharts();
 	const localH = stubHighcharts();
