@@ -2,14 +2,16 @@
 	Example LogicMonitor Text widget that shows an instance graph in every visualization lm-charts.js offers. Pick a
 	resource, datasource, instance and graph, and the widget draws the fetched data as line, area and column graphs, bar
 	charts of each line's average and latest value, pie and donut charts, a gauge per line and, when the chart engine
-	supports them, a speedometer per line and a network diagram of the instance and its lines. The charts use the portal's own Highcharts when the
-	widget is on a dashboard, and fall back to Apache ECharts (loaded from jsDelivr) otherwise. The status line shows
-	which engine drew them. The charts reload the current selection every minute.
+	supports them, a speedometer per line and a network diagram of the instance and its lines. By default the charts use
+	the portal's own Highcharts when the widget is on a dashboard, and fall back to Apache ECharts (loaded from jsDelivr)
+	otherwise; the engine drop-down forces one or the other. The status line shows which engine drew them. The charts
+	reload the current selection every minute.
 
 	SDK commands this script helps demonstrate:
 	- handle.refreshEvery()
 	- lm.auth.fromTokens()
 	- lm.charts.barChart()
+	- lm.charts.configure()
 	- lm.charts.formatValue()
 	- lm.charts.fromGraphData()
 	- lm.charts.gaugeChart()
@@ -41,6 +43,11 @@
 		<option value="86400" selected>24 hours</option>
 		<option value="604800">7 days</option>
 	</select>
+	<select id="engineSelect" title="Chart engine">
+		<option value="auto" selected>Auto engine</option>
+		<option value="highcharts">Highcharts</option>
+		<option value="echarts">ECharts</option>
+	</select>
 </div>
 <div id="status">&nbsp;</div>
 <div id="charts">Choose a resource, datasource, instance and graph.</div>
@@ -59,12 +66,20 @@
 		var instanceSelect = document.getElementById("instanceSelect");
 		var graphSelect = document.getElementById("graphSelect");
 		var rangeSelect = document.getElementById("rangeSelect");
+		var engineSelect = document.getElementById("engineSelect");
 		var status = document.getElementById("status");
+
+		// Highcharts can only be chosen when the portal's copy is reachable (the widget is on a dashboard)...
+		if (!lm.charts.highcharts()) {
+			engineSelect.querySelector('option[value="highcharts"]').disabled = true;
+			engineSelect.querySelector('option[value="highcharts"]').textContent = "Highcharts (not available)";
+		}
 		var chartsBox = document.getElementById("charts");
 
 		// The sections currently drawn ({ section, box, handles }), kept so refreshes can update their charts in place...
 		var drawn = [];
 		var engine = null;
+		var refreshOwner = null;
 		var request = 0;
 		var GAUGE_TRACK = "#E0E0E0";
 
@@ -204,7 +219,7 @@
 		}
 
 		function showStatus(series) {
-			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + engine + ", updated " + new Date().toLocaleTimeString() + ".";
+			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + (engine || "no engine") + ", updated " + new Date().toLocaleTimeString() + ".";
 		}
 
 		function showError(e) {
@@ -240,7 +255,20 @@
 			for (var i = 0; i < parts.length; i++) {
 				// The first chart picks the engine (and loads ECharts if Highcharts isn't reachable); the rest use the same one...
 				var opts = Object.assign({ engine: engine || undefined }, parts[i].opts);
-				var handle = await lm.charts[parts[i].chart](addBox(d.box, parts[i]), parts[i].data, opts);
+				var box = addBox(d.box, parts[i]);
+				var handle;
+				try {
+					if (typeof lm.charts[parts[i].chart] !== "function") {
+						throw new Error("the loaded lm-charts.js " + lm.charts.version + " has no lm.charts." + parts[i].chart + "(); load a newer copy (check the script URL, or purge jsDelivr's cache).");
+					}
+					handle = await lm.charts[parts[i].chart](box, parts[i].data, opts);
+				} catch (e) {
+					// For example a chart type the chosen engine can't draw; show why and carry on with the other charts...
+					if (requestId !== request) return false;
+					box.style.height = "auto";
+					box.textContent = "Not drawn: " + e.message;
+					continue;
+				}
 				if (requestId !== request) {
 					handle.destroy();
 					return false;
@@ -251,8 +279,8 @@
 			return true;
 		}
 
-		// Text widgets aren't redrawn by the dashboard's refresh interval, so the line graph reloads the current
-		// selection every minute. One fetch feeds every chart, so the loader updates them all itself and returns
+		// Text widgets aren't redrawn by the dashboard's refresh interval, so one chart's timer (see ensureRefresh)
+		// reloads the current selection every minute. One fetch feeds every chart, so the loader updates them all itself and returns
 		// undefined, leaving refreshEvery nothing more to update...
 		async function refresh() {
 			var requestId = request;
@@ -268,6 +296,7 @@
 						return undefined;
 					}
 				}
+				ensureRefresh();
 				showStatus(latest);
 			} catch (e) {
 				showError(e);
@@ -292,9 +321,21 @@
 				drawn.push(d);
 				if (!(await drawSection(d, series, requestId))) return;
 			}
-			// The line graph is never redrawn by a refresh, so its timer keeps running...
-			if (drawn.length && drawn[0].handles.length) drawn[0].handles[0].refreshEvery(60000, refresh, { onError: showError });
+			ensureRefresh();
 			showStatus(series);
+		}
+
+		// Keeps one refreshEvery timer running on a drawn chart. Redrawing a chart destroys it and stops its timer, so
+		// this prefers a chart that refreshes update in place, and moves the timer when its chart is gone...
+		function ensureRefresh() {
+			if (refreshOwner && refreshOwner.chart) return;
+			var live = [];
+			drawn.forEach(function (d) {
+				d.handles.forEach(function (handle) { live.push({ handle: handle, redraw: !!d.section.redraw }); });
+			});
+			var owner = live.filter(function (x) { return !x.redraw; })[0] || live[0];
+			refreshOwner = owner ? owner.handle : null;
+			if (refreshOwner) refreshOwner.refreshEvery(60000, refresh, { onError: showError });
 		}
 
 		async function drawGraph() {
@@ -304,9 +345,6 @@
 			try {
 				var series = await loadSeries();
 				if (!series) return;
-
-				// lm.charts.configure({ engine: "echarts" });
-
 				await showSeries(series);
 			} catch (e) {
 				if (requestId === request) showError(e);
@@ -353,6 +391,11 @@
 		instanceSelect.addEventListener("change", drawGraph);
 		graphSelect.addEventListener("change", drawGraph);
 		rangeSelect.addEventListener("change", drawGraph);
+		// "auto" uses Highcharts when it can draw a chart and ECharts otherwise; the others force one engine...
+		engineSelect.addEventListener("change", function () {
+			lm.charts.configure({ engine: engineSelect.value });
+			drawGraph();
+		});
 		try {
 			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName", maxItems: 1000 });
 			fillSelect(resourceSelect, "Choose a resource...", devices.map(function (d) { return { value: d.id, text: d.displayName }; }));
