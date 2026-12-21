@@ -12,7 +12,7 @@
       "label": "InBps",
       "legend": "Inbound",
       "type": "Area",
-      "color": "#2196F3",
+      "color": "2196F3",
       "visible": true,
       "avg": 150,
       "max": 300,
@@ -23,7 +23,7 @@
       "label": "OutBps",
       "legend": "Outbound",
       "type": "Line",
-      "color": "#4CAF50",
+      "color": "4CAF50",
       "visible": true,
       "avg": "NaN",
       "max": "NaN",
@@ -34,7 +34,7 @@
       "label": "Hidden",
       "legend": "Hidden line",
       "type": "Line",
-      "color": "#000000",
+      "color": "000000",
       "visible": false,
       "data": [1, 2, 3, 4, 5]
     }

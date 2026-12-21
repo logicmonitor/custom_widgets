@@ -132,11 +132,32 @@ test('fromGraphData builds rows, skips hidden lines and maps missing values to n
 	assert.strictEqual(n.from, 1700000000000);
 	assert.strictEqual(n.to, 1700000240000);
 	assert.strictEqual(n.series[0].type, 'area');
+	// LogicMonitor returns hex colors without "#"...
+	assert.deepStrictEqual(n.series.map((s) => s.color), ['#2196F3', '#4CAF50']);
 	assert.strictEqual(n.series[0].avg, 150);
 	assert.strictEqual(n.series[0].last, 150);
 	// Stats are computed when LogicMonitor reports NaN...
 	assert.deepStrictEqual([n.series[1].min, n.series[1].max, n.series[1].avg], [10, 40, 80 / 3]);
 	assert.strictEqual(charts.fromGraphData(graphData, { includeHidden: true }).series.length, 3);
+});
+
+test('normalizeColor adds "#" to bare hex colors and leaves other colors alone', () => {
+	assert.strictEqual(charts.normalizeColor('00D6FF'), '#00D6FF');
+	assert.strictEqual(charts.normalizeColor(' c0c0c0 '), '#c0c0c0');
+	assert.strictEqual(charts.normalizeColor('fff'), '#fff');
+	assert.strictEqual(charts.normalizeColor('89A54E80'), '#89A54E80');
+	assert.strictEqual(charts.normalizeColor('#31FF47'), '#31FF47');
+	assert.strictEqual(charts.normalizeColor('red'), 'red');
+	assert.strictEqual(charts.normalizeColor('rgb(1, 2, 3)'), 'rgb(1, 2, 3)');
+	assert.strictEqual(charts.normalizeColor('12345'), '12345');
+	assert.strictEqual(charts.normalizeColor(''), null);
+	assert.strictEqual(charts.normalizeColor(null), null);
+	// Builders normalize colors passed in directly, too...
+	assert.strictEqual(charts.timeChartOption({ series: [{ name: 'A', color: '00D6FF' }], values: [] }).series[0].lineStyle.color, '#00D6FF');
+	assert.strictEqual(charts.timeChartConfig({ series: [{ name: 'A', color: '00D6FF' }], values: [] }).series[0].color, '#00D6FF');
+	assert.strictEqual(charts.barChartOption([{ name: 'A', value: 1, color: 'C0C0C0' }]).series[0].data[0].itemStyle.color, '#C0C0C0');
+	assert.strictEqual(charts.barChartConfig([{ name: 'A', value: 1 }], { color: '89A54E' }).series[0].data[0].color, '#89A54E');
+	assert.strictEqual(charts.networkChartOption({ nodes: [{ id: 1, color: '31FF47' }], links: [{ from: 1, to: 1, color: 'fff' }] }).series[0].links[0].lineStyle.color, '#fff');
 });
 
 test('fromGraphData converts second timestamps to milliseconds and tolerates empty input', () => {

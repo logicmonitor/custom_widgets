@@ -111,6 +111,20 @@
 		return (Array.isArray(value) ? value : String(value).split(',')).map(function (v) { return String(v).trim(); }).filter(Boolean);
 	}
 
+	/**
+	 * Normalizes a color for chart drawing. LogicMonitor returns hex colors without "#" (for example "00D6FF"), which CSS
+	 * accepts in quirks-mode pages such as widget iframes, but canvas never does.
+	 *
+	 * @param {*} color - Color from a LogicMonitor response or a caller.
+	 * @returns {string|null} Color with "#" added to bare hex values, or null when empty.
+	 */
+	function normalizeColor(color) {
+		if (color === undefined || color === null) return null;
+		var s = String(color).trim();
+		if (!s) return null;
+		return /^([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? '#' + s : s;
+	}
+
 	// ------------------------------------------------------------
 	// Adapters (pure)...
 
@@ -141,7 +155,7 @@
 			return {
 				id: String(line.label || line.legend || 'line' + i),
 				name: String(line.legend || line.label || 'Line ' + (i + 1)),
-				color: line.color || null,
+				color: normalizeColor(line.color),
 				type: seriesType(line.type),
 				unit: g.verticalLabel || '',
 				min: toNumber(line.min) !== null ? toNumber(line.min) : stats.min,
@@ -190,7 +204,7 @@
 		var colors = o.colors || {};
 		var series = indexes.map(function (index, i) {
 			var stats = computeStats(values, i + 1);
-			return { id: names[index], name: names[index], color: colors[names[index]] || null, type: 'line', unit: '', min: stats.min, max: stats.max, avg: stats.avg, last: stats.last };
+			return { id: names[index], name: names[index], color: normalizeColor(colors[names[index]]), type: 'line', unit: '', min: stats.min, max: stats.max, avg: stats.avg, last: stats.last };
 		});
 		return {
 			kind: 'series',
@@ -223,7 +237,7 @@
 				id: String(id !== undefined ? id : (name !== undefined ? name : 'item' + i)),
 				name: String(name !== undefined ? name : 'Item ' + (i + 1)),
 				value: value,
-				color: pick(item, m.color, ['color']) || null
+				color: normalizeColor(pick(item, m.color, ['color']))
 			});
 		});
 		return out;
@@ -245,7 +259,7 @@
 			list = toSlices(source);
 		} else {
 			list = ((source && source.series) || []).map(function (s) {
-				return { id: s.id, name: s.name, value: toNumber(s[key]), color: s.color || null };
+				return { id: s.id, name: s.name, value: toNumber(s[key]), color: normalizeColor(s.color) };
 			}).filter(function (c) { return c.value !== null; });
 		}
 		var order = o.order || 'desc';
@@ -265,7 +279,7 @@
 			var value = toNumber(cell && typeof cell === 'object' ? cell.value : cell);
 			if (value === null) return;
 			var name = row.instanceName || row.instanceDisplayName || row.deviceDisplayName || row.displayName || row.name || row.label || 'Row ' + (i + 1);
-			categories.push({ id: String(row.id !== undefined ? row.id : name), name: String(name), value: value, color: (cell && cell.color) || null });
+			categories.push({ id: String(row.id !== undefined ? row.id : name), name: String(name), value: value, color: normalizeColor(cell && cell.color) });
 		});
 		return { kind: 'categories', title: data.title || '', column: headers[column] || '', categories: categories };
 	}
@@ -306,7 +320,7 @@
 	// ECharts option builders (pure)...
 
 	function colorAt(color, i) {
-		return color || DEFAULT_COLORS[i % DEFAULT_COLORS.length];
+		return normalizeColor(color) || DEFAULT_COLORS[i % DEFAULT_COLORS.length];
 	}
 
 	/**
@@ -402,7 +416,7 @@
 				type: 'bar',
 				name: o.name || 'Value',
 				data: list.map(function (c) {
-					return { value: c.value, itemStyle: { color: o.color || c.color || DEFAULT_COLORS[0] } };
+					return { value: c.value, itemStyle: { color: colorAt(o.color || c.color, 0) } };
 				})
 			}]
 		};
@@ -434,14 +448,14 @@
 					id: String(node.id),
 					name: String(node.label !== undefined ? node.label : (node.name !== undefined ? node.name : node.id)),
 					symbolSize: node.radius ? node.radius * 2 : 24,
-					itemStyle: { color: node.color || statusColor(node.status, null) || fallback }
+					itemStyle: { color: normalizeColor(node.color || statusColor(node.status, null) || fallback) }
 				};
 			}),
 			links: (net.links || []).map(function (link) {
 				var out = { source: String(link.from), target: String(link.to) };
 				if (link.id !== undefined) out.id = String(link.id);
 				if (link.label !== undefined) out.label = { show: true, formatter: String(link.label) };
-				if (link.color) out.lineStyle = { color: link.color };
+				if (link.color) out.lineStyle = { color: normalizeColor(link.color) };
 				return out;
 			}),
 			lineStyle: { width: 2, opacity: 0.8 }
@@ -540,7 +554,7 @@
 				type: o.horizontal ? 'bar' : 'column',
 				name: o.name || 'Value',
 				data: list.map(function (c) {
-					return { y: c.value, color: o.color || c.color || DEFAULT_COLORS[0] };
+					return { y: c.value, color: colorAt(o.color || c.color, 0) };
 				})
 			}]
 		});
@@ -571,7 +585,7 @@
 					return {
 						id: String(node.id),
 						name: String(node.label !== undefined ? node.label : (node.name !== undefined ? node.name : node.id)),
-						color: node.color || statusColor(node.status, null) || fallback,
+						color: normalizeColor(node.color || statusColor(node.status, null) || fallback),
 						marker: { radius: node.radius || 12 }
 					};
 				}),
@@ -579,7 +593,7 @@
 					var out = { from: String(link.from), to: String(link.to) };
 					if (link.id !== undefined) out.id = String(link.id);
 					if (link.label !== undefined) out.label = String(link.label);
-					if (link.color) out.color = link.color;
+					if (link.color) out.color = normalizeColor(link.color);
 					return out;
 				})
 			}]
@@ -657,6 +671,7 @@
 			fromWidgetData: fromWidgetData,
 			toCategories: toCategories,
 			toSlices: toSlices,
+			normalizeColor: normalizeColor,
 			timeChartOption: timeChartOption,
 			pieChartOption: pieChartOption,
 			barChartOption: barChartOption,
@@ -953,6 +968,7 @@
 		fromWidgetData: fromWidgetData,
 		toCategories: toCategories,
 		toSlices: toSlices,
+		normalizeColor: normalizeColor,
 		timeChartOption: timeChartOption,
 		pieChartOption: pieChartOption,
 		barChartOption: barChartOption,
