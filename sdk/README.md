@@ -1504,10 +1504,29 @@ Updates the add-on's settings and returns `lm.charts`.
 | --- | --- |
 | `engine` | `auto` (default) uses Highcharts when it can draw the chart and ECharts otherwise. `highcharts` throws an `LMError` instead of falling back. `echarts` always uses ECharts. Each renderer also accepts `engine` for a single chart. |
 | `src` | An ECharts URL to try first, such as a copy you host yourself. |
+| `colors` | A default palette (array of colors) for every chart, in place of the portal's. `null` goes back to the portal's palette. |
 | `window` | A replacement window, for tests. |
 
 ```js
 lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts/6.1.0/echarts.min.js" });
+```
+
+</details>
+
+<details>
+<summary><strong><code>lm.charts.palette()</code></strong></summary>
+
+Returns the default palette: the colors charts give series, slices and bars that have no color of their own. Both engines use it, so a chart looks the same whichever engine draws it.
+
+1. The `colors` set with `lm.charts.configure`.
+2. The portal's Highcharts palette. Its colors are CSS variables (`var(--highcharts-color-0)` and so on), so they are read as the dashboard page defines them. Any the page doesn't define come from the Highcharts build's own defaults.
+3. The SDK's built-in palette, when Highcharts can't be reached.
+
+On a dashboard it also copies the page's values for the `--highcharts-*` variables the Highcharts build uses (palette, axis text, grid lines, tooltips) into the widget's document. That way, Highcharts colors that refer to those variables, including ones in your `highcharts` overrides, match the portal's charts inside the widget's iframe. Variables the widget defines itself are left alone. The renderers call `palette()` when they draw, so you only need it to color things yourself.
+
+```js
+var colors = lm.charts.palette();
+document.getElementById("swatch").style.background = colors[0];
 ```
 
 </details>
@@ -1619,6 +1638,7 @@ Common options:
 | Option | Description |
 | --- | --- |
 | `engine` | `auto`, `highcharts` or `echarts` for this chart (see `lm.charts.configure`). |
+| `colors` | The palette for this chart (default `lm.charts.palette()`). |
 | `highcharts` | A Highcharts config merged over the generated one when Highcharts draws the chart. |
 | `echarts` | An ECharts option merged over the generated one when ECharts draws the chart. |
 | `theme` | ECharts only: a theme name, such as `"dark"`. |
@@ -1631,7 +1651,7 @@ In both override options, objects merge and arrays such as `series` replace the 
 <details>
 <summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>
 
-Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or a default palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range; with ECharts you use the zoom slider or mouse wheel. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title) and `zoom` (`false` turns zooming off).
+Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or the portal's palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range; with ECharts you use the zoom slider or mouse wheel. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title) and `zoom` (`false` turns zooming off).
 
 ```js
 var chart = await lm.charts.timeChart("chart", series, {

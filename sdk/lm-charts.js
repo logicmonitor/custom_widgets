@@ -9,7 +9,8 @@
  *
  * Charts are drawn with the portal's own licensed Highcharts (window.parent._Highcharts on a dashboard) when it can
  * be reached and has the series types a chart needs. Otherwise Apache ECharts (https://echarts.apache.org, Apache-2.0) is loaded on first use from a pinned
- * jsDelivr URL. The add-on never downloads Highcharts.
+ * jsDelivr URL. The add-on never downloads Highcharts. Either way, series without their own color use the portal's
+ * Highcharts palette (lm.charts.palette()).
  */
 (function (root) {
 	'use strict';
@@ -319,8 +320,15 @@
 	// ------------------------------------------------------------
 	// ECharts option builders (pure)...
 
-	function colorAt(color, i) {
-		return normalizeColor(color) || DEFAULT_COLORS[i % DEFAULT_COLORS.length];
+	// Sets the option's palette (ECharts' "color"), which series added through the echarts override use...
+	function withEChartsPalette(option, o) {
+		if (o && o.colors && o.colors.length) option.color = o.colors.slice();
+		return option;
+	}
+
+	function colorAt(color, i, palette) {
+		var colors = palette && palette.length ? palette : DEFAULT_COLORS;
+		return normalizeColor(color) || colors[i % colors.length];
 	}
 
 	/**
@@ -328,7 +336,7 @@
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
 	 * @param {object} [opts] - type ('line' default or 'bar'), area (fill every series), title (value axis name),
-	 *   zoom (false hides the zoom slider and wheel zoom).
+	 *   zoom (false hides the zoom slider and wheel zoom), colors (palette for series without a color).
 	 * @returns {object} ECharts option.
 	 */
 	function timeChartOption(normalized, opts) {
@@ -342,7 +350,7 @@
 		if (n.to) xAxis.max = n.to;
 		var yAxis = { type: 'value' };
 		if (o.title || n.unit) yAxis.name = o.title || n.unit;
-		return {
+		return withEChartsPalette({
 			tooltip: { trigger: 'axis' },
 			legend: { show: list.length > 0, type: 'scroll', top: 0 },
 			grid: { top: 40, right: 24, bottom: zoom ? 64 : 32, left: 56 },
@@ -350,7 +358,7 @@
 			yAxis: yAxis,
 			dataZoom: zoom ? [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8 }] : [],
 			series: list.map(function (s, i) {
-				var color = colorAt(s.color, i);
+				var color = colorAt(s.color, i, o.colors);
 				var series = {
 					id: 'series' + i,
 					name: s.name,
@@ -367,20 +375,20 @@
 				if (s.type === 'stack') series.stack = 'stack';
 				return series;
 			})
-		};
+		}, o);
 	}
 
 	/**
 	 * Builds an ECharts pie option from slices.
 	 *
 	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
-	 * @param {object} [opts] - donut (true for a ring).
+	 * @param {object} [opts] - donut (true for a ring), colors (palette for slices without a color).
 	 * @returns {object} ECharts option.
 	 */
 	function pieChartOption(slices, opts) {
 		var o = opts || {};
 		var list = Array.isArray(slices) ? slices : (slices && slices.slices) || [];
-		return {
+		return withEChartsPalette({
 			tooltip: { trigger: 'item' },
 			legend: { type: 'scroll', bottom: 0 },
 			series: [{
@@ -388,17 +396,18 @@
 				radius: o.donut ? ['45%', '70%'] : '70%',
 				center: ['50%', '45%'],
 				data: list.map(function (s, i) {
-					return { id: String(s.id), name: s.name, value: s.value, itemStyle: { color: colorAt(s.color, i) } };
+					return { id: String(s.id), name: s.name, value: s.value, itemStyle: { color: colorAt(s.color, i, o.colors) } };
 				})
 			}]
-		};
+		}, o);
 	}
 
 	/**
 	 * Builds an ECharts bar option from categories. Each bar uses its category's color when it has one.
 	 *
 	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
-	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal.
+	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal,
+	 *   colors (palette; bars without a color use its first color).
 	 * @returns {object} ECharts option.
 	 */
 	function barChartOption(categories, opts) {
@@ -406,7 +415,7 @@
 		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
 		var categoryAxis = { type: 'category', data: list.map(function (c) { return c.name; }) };
 		var valueAxis = { type: 'value' };
-		return {
+		return withEChartsPalette({
 			tooltip: { trigger: 'axis' },
 			grid: { top: 24, right: 24, bottom: 32, left: o.horizontal ? 96 : 56 },
 			xAxis: o.horizontal ? valueAxis : categoryAxis,
@@ -416,10 +425,10 @@
 				type: 'bar',
 				name: o.name || 'Value',
 				data: list.map(function (c) {
-					return { value: c.value, itemStyle: { color: colorAt(o.color || c.color, 0) } };
+					return { value: c.value, itemStyle: { color: colorAt(o.color || c.color, 0, o.colors) } };
 				})
 			}]
-		};
+		}, o);
 	}
 
 	/**
@@ -461,14 +470,16 @@
 			lineStyle: { width: 2, opacity: 0.8 }
 		};
 		if (layout === 'force') series.force = { repulsion: 200, edgeLength: 90 };
-		return { tooltip: {}, series: [series] };
+		return withEChartsPalette({ tooltip: {}, series: [series] }, o);
 	}
 
 	// ------------------------------------------------------------
 	// Highcharts config builders (pure)...
 
-	function highchartsBase() {
-		return { title: { text: null }, credits: { enabled: false } };
+	function highchartsBase(o) {
+		var base = { title: { text: null }, credits: { enabled: false } };
+		if (o && o.colors && o.colors.length) base.colors = o.colors.slice();
+		return base;
 	}
 
 	/**
@@ -476,7 +487,7 @@
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
 	 * @param {object} [opts] - type ('line' default or 'bar' for columns), area (fill every series), title (value axis
-	 *   title), zoom (false turns off drag-to-zoom).
+	 *   title), zoom (false turns off drag-to-zoom), colors (palette for series without a color).
 	 * @returns {object} Highcharts config.
 	 */
 	function timeChartConfig(normalized, opts) {
@@ -487,7 +498,7 @@
 		var xAxis = { type: 'datetime' };
 		if (n.from) xAxis.min = n.from;
 		if (n.to) xAxis.max = n.to;
-		return deepMerge(highchartsBase(), {
+		return deepMerge(highchartsBase(o), {
 			chart: o.zoom === false ? {} : { zoomType: 'x', zooming: { type: 'x' } },
 			time: { useUTC: false },
 			legend: { enabled: list.length > 0 },
@@ -499,7 +510,7 @@
 				var series = {
 					id: 'series' + i,
 					name: s.name,
-					color: colorAt(s.color, i),
+					color: colorAt(s.color, i, o.colors),
 					type: o.type === 'bar' ? 'column' : (o.area || s.type === 'area' || s.type === 'stack' ? 'area' : 'line'),
 					data: values.map(function (row) { return [row[0], row[i + 1]]; })
 				};
@@ -513,7 +524,8 @@
 	 * Builds a Highcharts pie config from slices.
 	 *
 	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
-	 * @param {object} [opts] - donut (true for a ring), name (series name shown in the tooltip, default "Value").
+	 * @param {object} [opts] - donut (true for a ring), name (series name shown in the tooltip, default "Value"),
+	 *   colors (palette for slices without a color).
 	 * @returns {object} Highcharts config.
 	 */
 	function pieChartConfig(slices, opts) {
@@ -524,11 +536,11 @@
 			type: 'pie',
 			name: o.name || 'Value',
 			data: list.map(function (s, i) {
-				return { id: String(s.id), name: s.name, y: s.value, color: colorAt(s.color, i) };
+				return { id: String(s.id), name: s.name, y: s.value, color: colorAt(s.color, i, o.colors) };
 			})
 		};
 		if (o.donut) series.innerSize = '50%';
-		return deepMerge(highchartsBase(), {
+		return deepMerge(highchartsBase(o), {
 			tooltip: { pointFormat: '{series.name}: <b>{point.y}</b> ({point.percentage:.1f}%)' },
 			plotOptions: { pie: { showInLegend: true } },
 			series: [series]
@@ -539,13 +551,14 @@
 	 * Builds a Highcharts column (or horizontal bar) config from categories. Each bar uses its category's color.
 	 *
 	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
-	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal.
+	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal,
+	 *   colors (palette; bars without a color use its first color).
 	 * @returns {object} Highcharts config.
 	 */
 	function barChartConfig(categories, opts) {
 		var o = opts || {};
 		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
-		return deepMerge(highchartsBase(), {
+		return deepMerge(highchartsBase(o), {
 			legend: { enabled: false },
 			xAxis: { categories: list.map(function (c) { return c.name; }), title: { text: null } },
 			yAxis: { title: { text: null } },
@@ -554,7 +567,7 @@
 				type: o.horizontal ? 'bar' : 'column',
 				name: o.name || 'Value',
 				data: list.map(function (c) {
-					return { y: c.value, color: colorAt(o.color || c.color, 0) };
+					return { y: c.value, color: colorAt(o.color || c.color, 0, o.colors) };
 				})
 			}]
 		});
@@ -574,7 +587,7 @@
 		var net = network || {};
 		var fallback = o.defaultColor || '#9E9E9E';
 		var statusColor = o.statusColor || function () { return null; };
-		return deepMerge(highchartsBase(), {
+		return deepMerge(highchartsBase(o), {
 			series: [{
 				id: 'series0',
 				type: 'networkgraph',
@@ -649,6 +662,94 @@
 		});
 	}
 
+	var CSS_VAR_REF = /var\(\s*(--[\w-]+)/g;
+
+	/**
+	 * Lists the CSS variables a Highcharts build's default options refer to, such as --highcharts-color-0 in the palette
+	 * and --highcharts-neutral-color-80 for axis text.
+	 *
+	 * @param {object} H - Highcharts namespace.
+	 * @returns {Array<string>} Variable names, with the leading "--".
+	 */
+	function highchartsCssVars(H) {
+		var names = [];
+		var seen = new Set();
+		function walk(value, depth) {
+			if (typeof value === 'string') {
+				var match;
+				CSS_VAR_REF.lastIndex = 0;
+				while ((match = CSS_VAR_REF.exec(value))) {
+					if (names.indexOf(match[1]) === -1) names.push(match[1]);
+				}
+			} else if (value && typeof value === 'object' && depth < 8 && !seen.has(value)) {
+				seen.add(value);
+				Object.keys(value).forEach(function (key) { walk(value[key], depth + 1); });
+			}
+		}
+		try {
+			walk(typeof H.getOptions === 'function' ? H.getOptions() : null, 0);
+		} catch (e) {
+			/* options not readable... */
+		}
+		return names;
+	}
+
+	// Converts an opaque computed "rgb(r, g, b)" color to hex; other colors are returned as they are...
+	function rgbToHex(color) {
+		var m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)$/.exec(color);
+		if (!m || (m[4] !== undefined && m[4] !== '1' && m[4] !== '100%')) return color;
+		return '#' + [m[1], m[2], m[3]].map(function (n) { return ('0' + Number(n).toString(16)).slice(-2); }).join('').toUpperCase();
+	}
+
+	/**
+	 * Reads Highcharts CSS variables and palette colors as a document defines them, using a hidden probe element with
+	 * the highcharts-container class (so variables set on :root and on .highcharts-container both apply). The browser
+	 * resolves palette colors (var() fallbacks, light-dark() and so on) to concrete colors; a color that uses an
+	 * undefined variable comes back null. Returns empty results when the document can't be read.
+	 *
+	 * @param {object} view - Window for doc.
+	 * @param {object} doc - Document.
+	 * @param {Array<string>} names - Variable names.
+	 * @param {Array} colors - Palette colors from Highcharts' options.
+	 * @param {Function} [prepare] - Called with the probe before reading; returns a cleanup function.
+	 * @returns {{values: object, colors: Array<string|null>}} Variable values by name, and resolved colors.
+	 */
+	function readHighchartsStyles(view, doc, names, colors, prepare) {
+		var result = { values: {}, colors: colors.map(function () { return null; }) };
+		try {
+			var probe = doc.createElement('div');
+			probe.className = 'highcharts-container';
+			probe.setAttribute('aria-hidden', 'true');
+			probe.style.cssText = 'position:absolute;left:-10000px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden';
+			(doc.body || doc.documentElement).appendChild(probe);
+			var cleanup = null;
+			try {
+				if (prepare) cleanup = prepare(probe);
+				var style = view.getComputedStyle(probe);
+				names.forEach(function (name) {
+					var value = String(style.getPropertyValue(name) || '').trim();
+					if (value) result.values[name] = value;
+				});
+				result.colors = colors.map(function (color) {
+					var c = typeof color === 'string' ? normalizeColor(color) : null;
+					if (!c) return null;
+					var ref = /^\s*var\(\s*(--[\w-]+)\s*(,)?/.exec(c);
+					if (ref && !ref[2] && !result.values[ref[1]]) return null;
+					probe.style.color = '';
+					probe.style.color = c;
+					if (!probe.style.color) return null;
+					return rgbToHex(String(view.getComputedStyle(probe).color || '').trim()) || null;
+				});
+			} finally {
+				if (cleanup) cleanup();
+				probe.parentNode.removeChild(probe);
+			}
+		} catch (e) {
+			/* document not readable... */
+		}
+		return result;
+	}
+
 	// ------------------------------------------------------------
 	// Per-instance helpers (loader and renderers)...
 
@@ -659,9 +760,12 @@
 	 * @returns {object} The charts helpers.
 	 */
 	function createCharts(lm) {
-		var cfg = { window: null, src: '', engine: 'auto' };
+		var cfg = { window: null, src: '', engine: 'auto', colors: null };
 		var loadPromise = null;
 		var fallbackLogged = {};
+		// CSS variables this instance copied into the widget's document (so later draws may refresh them)...
+		var copiedVars = {};
+		var buildDefaults = null;
 
 		var charts = {
 			version: VERSION,
@@ -713,8 +817,9 @@
 		/**
 		 * Updates the charts settings and returns lm.charts.
 		 *
-		 * @param {object} options - engine ('auto' default, 'highcharts' or 'echarts'), src (ECharts URL to try first) and
-		 *   window (replacement window, mainly for tests).
+		 * @param {object} options - engine ('auto' default, 'highcharts' or 'echarts'), src (ECharts URL to try first),
+		 *   colors (default palette for every chart; null goes back to the portal's palette) and window (replacement
+		 *   window, mainly for tests).
 		 * @returns {object} lm.charts.
 		 */
 		charts.configure = function (options) {
@@ -722,6 +827,10 @@
 			if (o.window !== undefined) cfg.window = o.window;
 			if (o.src !== undefined) cfg.src = o.src || '';
 			if (o.engine !== undefined) cfg.engine = checkEngine(o.engine || 'auto');
+			if (o.colors !== undefined) {
+				var colors = Array.isArray(o.colors) ? o.colors.map(normalizeColor).filter(Boolean) : [];
+				cfg.colors = colors.length ? colors : null;
+			}
 			return charts;
 		};
 
@@ -732,6 +841,82 @@
 		 */
 		charts.highcharts = function () {
 			return findHighcharts(win());
+		};
+
+		// Copies CSS variable values from the dashboard page into the widget's document, so var(--highcharts-...)
+		// colors the portal customizes (axis text, grid lines, tooltips, the palette) apply inside the widget's iframe
+		// too. Variables the widget defines itself are left alone.
+		function copyCssVars(values) {
+			var w = win();
+			var docEl = w.document && w.document.documentElement;
+			if (!docEl || !docEl.style || typeof docEl.style.setProperty !== 'function') return;
+			var own = null;
+			try {
+				own = typeof w.getComputedStyle === 'function' ? w.getComputedStyle(docEl) : null;
+			} catch (e) {
+				own = null;
+			}
+			Object.keys(values).forEach(function (name) {
+				if (!copiedVars[name] && own && String(own.getPropertyValue(name) || '').trim()) return;
+				docEl.style.setProperty(name, values[name]);
+				copiedVars[name] = true;
+			});
+		}
+
+		// Reads the Highcharts defaults this build injects with every chart (its own palette and neutral colors), by
+		// drawing a hidden renderer in the widget's document. Cached per Highcharts namespace.
+		function highchartsDefaults(H, names, colors) {
+			if (buildDefaults && buildDefaults.H === H) return buildDefaults.styles;
+			var w = win();
+			var styles = null;
+			if (typeof H.Renderer === 'function' && w.document) {
+				styles = readHighchartsStyles(w, w.document, names, colors, function (probe) {
+					var renderer = new H.Renderer(probe, 10, 10);
+					return function () { renderer.destroy(); };
+				});
+			}
+			buildDefaults = { H: H, styles: styles };
+			return styles;
+		}
+
+		// Returns the portal's Highcharts palette (resolved colors, null where unresolved) and copies the portal's
+		// CSS variables into the widget. The dashboard page's values win; gaps use this build's defaults.
+		function portalPalette(H) {
+			var w = win();
+			var names = highchartsCssVars(H);
+			var options = null;
+			try {
+				options = typeof H.getOptions === 'function' ? H.getOptions() : null;
+			} catch (e) {
+				options = null;
+			}
+			var raw = options && Array.isArray(options.colors) ? options.colors : [];
+			var page = { values: {}, colors: [] };
+			try {
+				var pageWindow = H.win || w.parent;
+				if (pageWindow && pageWindow !== w) page = readHighchartsStyles(pageWindow, H.doc || pageWindow.document, names, raw);
+			} catch (e) {
+				/* cross-origin parent... */
+			}
+			copyCssVars(page.values);
+			var gaps = raw.some(function (c, i) { return !page.colors[i]; });
+			var defaults = gaps ? highchartsDefaults(H, names, raw) : null;
+			return raw.map(function (c, i) { return page.colors[i] || (defaults && defaults.colors[i]) || null; });
+		}
+
+		/**
+		 * Returns the default palette charts use for series, slices and bars without their own color: the colors set
+		 * with configure({ colors }), else the portal's Highcharts palette (its var(--highcharts-color-N) colors as the
+		 * dashboard page defines them, then as the Highcharts build defaults them), else the SDK's built-in palette.
+		 * On a dashboard this also copies the portal's Highcharts CSS variables into the widget's document.
+		 *
+		 * @returns {Array<string>} Colors.
+		 */
+		charts.palette = function () {
+			if (cfg.colors) return cfg.colors.slice();
+			var H = charts.highcharts();
+			var colors = H ? portalPalette(H).filter(Boolean) : [];
+			return colors.length ? colors : DEFAULT_COLORS.slice();
 		};
 
 		function highchartsName(H) {
@@ -850,6 +1035,7 @@
 		async function render(kind, container, data, opts) {
 			var o = opts || {};
 			var el = resolveContainer(container);
+			o = Object.assign({}, o, { colors: o.colors ? o.colors.map(normalizeColor).filter(Boolean) : charts.palette() });
 			var mode = checkEngine(o.engine || cfg.engine || 'auto');
 			if (mode !== 'echarts') {
 				var H = charts.highcharts();
@@ -894,7 +1080,7 @@
 		 * @param {string|Element} container - Element or element id.
 		 * @param {object} series - Normalized series.
 		 * @param {object} [opts] - timeChartConfig/timeChartOption options, engine, highcharts and echarts (overrides),
-		 *   theme and renderer (ECharts only), autoResize, loader.
+		 *   colors (palette; defaults to lm.charts.palette()), theme and renderer (ECharts only), autoResize, loader.
 		 * @returns {Promise<{engine: string, chart: object, update: Function, destroy: Function}>} Chart handle.
 		 */
 		charts.timeChart = function (container, series, opts) {

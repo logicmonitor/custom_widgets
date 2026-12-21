@@ -143,6 +143,15 @@
 			row("Global time options", JSON.stringify(defaults.time || {}));
 			row("Global credits", JSON.stringify(defaults.credits || {}));
 			row("Global colors", (defaults.colors || []).slice(0, 10).join(", "));
+			if (lm.charts) {
+				var palette = lm.charts.palette();
+				row("Palette used by lm.charts", palette.join(", "));
+				var rootStyle = getComputedStyle(document.documentElement);
+				var copied = ["--highcharts-color-0", "--highcharts-neutral-color-80", "--highcharts-neutral-color-10", "--highcharts-background-color"].map(function (name) {
+					return name + ": " + (rootStyle.getPropertyValue(name).trim() || "(not set)");
+				});
+				row("CSS variables in this widget", copied.join(", "));
+			}
 			row("Charts on the dashboard page", String((H.charts || []).filter(Boolean).length));
 		} else {
 			row("Highcharts", "No Highcharts with chart() is reachable; lm.charts will use ECharts.", "bad");
