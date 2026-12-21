@@ -563,89 +563,55 @@ test('Highcharts renderer merges overrides, updates one-to-one, reflows and dest
 });
 
 /**
- * Gives a stub Highcharts a dashboard page (H.win and H.doc) whose styles define the given CSS variables for
- * .highcharts-container elements, and a palette and axis color that refer to them.
+ * Gives a stub Highcharts a var(--highcharts-color-N) palette and a Renderer that, like Highcharts 13, defines the
+ * given CSS variables in the widget's document only while it exists.
+ *
+ * @returns {object} counts (rendered, destroyed) and the widget document's body.
  */
-function stubDocument(vars) {
+function withHighchartsPalette(H, win, vars) {
+	const state = { rendered: 0, destroyed: 0, live: 0 };
+	H.getOptions = () => ({
+		colors: ['var(--highcharts-color-0)', 'var(--highcharts-color-1, #123456)', 'var(--highcharts-color-2)', '00ff00']
+	});
+	H.Renderer = function () {
+		state.rendered++;
+		state.live++;
+		this.destroy = () => { state.destroyed++; state.live--; };
+	};
+	const defined = (name) => (state.live ? vars[name] || '' : '');
+	// Resolves var(--name[, fallback]) the way the browser would for the probe's computed color...
+	const resolve = (value) => {
+		const m = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(value || '');
+		return m ? defined(m[1]) || m[2] || '' : value;
+	};
 	const body = {
 		children: [],
 		appendChild(el) { el.parentNode = body; body.children.push(el); },
 		removeChild(el) { body.children.splice(body.children.indexOf(el), 1); }
 	};
-	const doc = { body, createElement: () => ({ style: {}, setAttribute() {} }) };
-	// Resolves var(--name[, fallback]) the way the browser would for the probe's computed color...
-	const resolve = (value) => {
-		const m = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(value || '');
-		return m ? vars[m[1]] || m[2] || '' : value;
-	};
-	const view = {
-		getComputedStyle: (el) => ({
-			getPropertyValue: (name) => (el.className === 'highcharts-container' ? vars[name] || '' : ''),
-			get color() { return resolve(el.style.color); }
-		})
-	};
-	return { body, doc, view };
+	Object.assign(win.document, { body, createElement: () => ({ style: {}, setAttribute() {} }) });
+	win.getComputedStyle = (el) => ({ getPropertyValue: defined, get color() { return resolve(el.style.color); } });
+	state.body = body;
+	return state;
 }
 
-function withPortalPage(H, vars) {
-	const { body, doc, view } = stubDocument(vars);
-	H.doc = doc;
-	H.win = view;
-	H.getOptions = () => ({
-		colors: ['var(--highcharts-color-0)', 'var(--highcharts-color-1, #123456)', 'var(--highcharts-color-2)', '00ff00'],
-		xAxis: { labels: { style: { color: 'var(--highcharts-neutral-color-80)' } } },
-		tooltip: { backgroundColor: 'var(--highcharts-background-color)' }
-	});
-	return body;
-}
-
-function withWidgetStyles(win, ownVars) {
-	const props = {};
-	win.document.documentElement = { style: { setProperty(name, value) { props[name] = value; } } };
-	win.getComputedStyle = () => ({ getPropertyValue: (name) => props[name] || ownVars[name] || '' });
-	return props;
-}
-
-test('palette() resolves the portal palette from the dashboard page and copies its Highcharts CSS variables', () => {
+test('palette() reads the portal palette from a hidden Highcharts renderer, once', () => {
 	const H = stubHighcharts();
-	const body = withPortalPage(H, {
-		'--highcharts-color-0': ' #FF0000 ',
-		'--highcharts-neutral-color-80': '#333333',
-		'--highcharts-background-color': '#ffffff'
-	});
 	const { win } = makeWindow({ parent: { _Highcharts: H } });
-	const props = withWidgetStyles(win, { '--highcharts-background-color': '#000000' });
+	const state = withHighchartsPalette(H, win, { '--highcharts-color-0': '#2caffe', '--highcharts-color-2': '#00e272' });
 	const lm = makeLM(win);
 
-	// Undefined variables use their fallback or are skipped; plain colors are normalized...
-	assert.deepStrictEqual(lm.charts.palette(), ['#FF0000', '#123456', '#00ff00']);
-	assert.strictEqual(body.children.length, 0);
-	// Variables the widget defines itself are left alone...
-	assert.deepStrictEqual(props, { '--highcharts-color-0': '#FF0000', '--highcharts-neutral-color-80': '#333333' });
+	// var() fallbacks apply, plain colors are normalized and colors with undefined variables are skipped...
+	assert.deepStrictEqual(lm.charts.palette(), ['#2caffe', '#123456', '#00e272', '#00ff00']);
+	assert.deepStrictEqual(lm.charts.palette(), ['#2caffe', '#123456', '#00e272', '#00ff00']);
+	assert.strictEqual(state.rendered, 1);
+	assert.strictEqual(state.destroyed, 1);
+	assert.strictEqual(state.body.children.length, 0);
 
 	lm.charts.configure({ colors: ['abcdef', 'red'] });
 	assert.deepStrictEqual(lm.charts.palette(), ['#abcdef', 'red']);
 	lm.charts.configure({ colors: null });
-	assert.strictEqual(lm.charts.palette()[0], '#FF0000');
-});
-
-test('palette() fills colors the page does not define with the Highcharts build defaults, read once', () => {
-	const H = stubHighcharts();
-	withPortalPage(H, { '--highcharts-color-0': '#FF0000' });
-	let rendered = 0;
-	let destroyed = 0;
-	H.Renderer = function () { rendered++; this.destroy = () => { destroyed++; }; };
-	const { win } = makeWindow({ parent: { _Highcharts: H } });
-	const local = stubDocument({ '--highcharts-color-0': '#2caffe', '--highcharts-color-2': '#00e272' });
-	Object.assign(win.document, { body: local.doc.body, createElement: local.doc.createElement });
-	win.getComputedStyle = local.view.getComputedStyle;
-	const lm = makeLM(win);
-
-	assert.deepStrictEqual(lm.charts.palette(), ['#FF0000', '#123456', '#00e272', '#00ff00']);
-	assert.deepStrictEqual(lm.charts.palette(), ['#FF0000', '#123456', '#00e272', '#00ff00']);
-	assert.strictEqual(rendered, 1);
-	assert.strictEqual(destroyed, 1);
-	assert.strictEqual(local.body.children.length, 0);
+	assert.strictEqual(lm.charts.palette()[0], '#2caffe');
 });
 
 test('palette() falls back to the built-in palette without a readable portal palette', () => {
@@ -661,9 +627,8 @@ test('palette() falls back to the built-in palette without a readable portal pal
 
 test('renderers color series without their own color from the palette, with per-call colors taking precedence', async () => {
 	const H = stubHighcharts();
-	withPortalPage(H, { '--highcharts-color-0': '#FF0000' });
 	const { win, elements } = makeWindow({ parent: { _Highcharts: H } });
-	withWidgetStyles(win, {});
+	withHighchartsPalette(H, win, { '--highcharts-color-0': '#FF0000' });
 	elements.chart = {};
 	const lm = makeLM(win);
 	const series = { series: [{ name: 'A' }, { name: 'B', color: '00D6FF' }], values: [[1, 1, 2]] };

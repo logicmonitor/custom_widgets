@@ -1519,10 +1519,10 @@ lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts
 Returns the default palette: the colors charts give series, slices and bars that have no color of their own. Both engines use it, so a chart looks the same whichever engine draws it.
 
 1. The `colors` set with `lm.charts.configure`.
-2. The portal's Highcharts palette. Its colors are CSS variables (`var(--highcharts-color-0)` and so on), so they are read as the dashboard page defines them. Any the page doesn't define come from the Highcharts build's own defaults.
+2. The portal's Highcharts palette. Its colors are CSS variables (`var(--highcharts-color-0)` and so on) that Highcharts defines with each chart, so the SDK draws a hidden Highcharts renderer in the widget once, and reads them as concrete colors.
 3. The SDK's built-in palette, when Highcharts can't be reached.
 
-On a dashboard it also copies the page's values for the `--highcharts-*` variables the Highcharts build uses (palette, axis text, grid lines, tooltips) into the widget's document. That way, Highcharts colors that refer to those variables, including ones in your `highcharts` overrides, match the portal's charts inside the widget's iframe. Variables the widget defines itself are left alone. The renderers call `palette()` when they draw, so you only need it to color things yourself.
+The renderers call `palette()` when they draw, so you only need it to color things yourself.
 
 ```js
 var colors = lm.charts.palette();

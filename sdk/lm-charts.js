@@ -662,38 +662,6 @@
 		});
 	}
 
-	var CSS_VAR_REF = /var\(\s*(--[\w-]+)/g;
-
-	/**
-	 * Lists the CSS variables a Highcharts build's default options refer to, such as --highcharts-color-0 in the palette
-	 * and --highcharts-neutral-color-80 for axis text.
-	 *
-	 * @param {object} H - Highcharts namespace.
-	 * @returns {Array<string>} Variable names, with the leading "--".
-	 */
-	function highchartsCssVars(H) {
-		var names = [];
-		var seen = new Set();
-		function walk(value, depth) {
-			if (typeof value === 'string') {
-				var match;
-				CSS_VAR_REF.lastIndex = 0;
-				while ((match = CSS_VAR_REF.exec(value))) {
-					if (names.indexOf(match[1]) === -1) names.push(match[1]);
-				}
-			} else if (value && typeof value === 'object' && depth < 8 && !seen.has(value)) {
-				seen.add(value);
-				Object.keys(value).forEach(function (key) { walk(value[key], depth + 1); });
-			}
-		}
-		try {
-			walk(typeof H.getOptions === 'function' ? H.getOptions() : null, 0);
-		} catch (e) {
-			/* options not readable... */
-		}
-		return names;
-	}
-
 	// Converts an opaque computed "rgb(r, g, b)" color to hex; other colors are returned as they are...
 	function rgbToHex(color) {
 		var m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)$/.exec(color);
@@ -702,20 +670,19 @@
 	}
 
 	/**
-	 * Reads Highcharts CSS variables and palette colors as a document defines them, using a hidden probe element with
-	 * the highcharts-container class (so variables set on :root and on .highcharts-container both apply). The browser
-	 * resolves palette colors (var() fallbacks, light-dark() and so on) to concrete colors; a color that uses an
-	 * undefined variable comes back null. Returns empty results when the document can't be read.
+	 * Resolves Highcharts palette colors to concrete colors as a document defines them, using a hidden probe element
+	 * with the highcharts-container class. The browser resolves var(--highcharts-color-N), var() fallbacks,
+	 * light-dark() and so on; a color that uses an undefined variable comes back null. Returns nulls when the document
+	 * can't be read.
 	 *
 	 * @param {object} view - Window for doc.
 	 * @param {object} doc - Document.
-	 * @param {Array<string>} names - Variable names.
 	 * @param {Array} colors - Palette colors from Highcharts' options.
 	 * @param {Function} [prepare] - Called with the probe before reading; returns a cleanup function.
-	 * @returns {{values: object, colors: Array<string|null>}} Variable values by name, and resolved colors.
+	 * @returns {Array<string|null>} Resolved colors.
 	 */
-	function readHighchartsStyles(view, doc, names, colors, prepare) {
-		var result = { values: {}, colors: colors.map(function () { return null; }) };
+	function readHighchartsColors(view, doc, colors, prepare) {
+		var result = colors.map(function () { return null; });
 		try {
 			var probe = doc.createElement('div');
 			probe.className = 'highcharts-container';
@@ -726,15 +693,11 @@
 			try {
 				if (prepare) cleanup = prepare(probe);
 				var style = view.getComputedStyle(probe);
-				names.forEach(function (name) {
-					var value = String(style.getPropertyValue(name) || '').trim();
-					if (value) result.values[name] = value;
-				});
-				result.colors = colors.map(function (color) {
+				result = colors.map(function (color) {
 					var c = typeof color === 'string' ? normalizeColor(color) : null;
 					if (!c) return null;
 					var ref = /^\s*var\(\s*(--[\w-]+)\s*(,)?/.exec(c);
-					if (ref && !ref[2] && !result.values[ref[1]]) return null;
+					if (ref && !ref[2] && !String(style.getPropertyValue(ref[1]) || '').trim()) return null;
 					probe.style.color = '';
 					probe.style.color = c;
 					if (!probe.style.color) return null;
@@ -763,9 +726,7 @@
 		var cfg = { window: null, src: '', engine: 'auto', colors: null };
 		var loadPromise = null;
 		var fallbackLogged = {};
-		// CSS variables this instance copied into the widget's document (so later draws may refresh them)...
-		var copiedVars = {};
-		var buildDefaults = null;
+		var paletteCache = null;
 
 		var charts = {
 			version: VERSION,
@@ -843,47 +804,12 @@
 			return findHighcharts(win());
 		};
 
-		// Copies CSS variable values from the dashboard page into the widget's document, so var(--highcharts-...)
-		// colors the portal customizes (axis text, grid lines, tooltips, the palette) apply inside the widget's iframe
-		// too. Variables the widget defines itself are left alone.
-		function copyCssVars(values) {
-			var w = win();
-			var docEl = w.document && w.document.documentElement;
-			if (!docEl || !docEl.style || typeof docEl.style.setProperty !== 'function') return;
-			var own = null;
-			try {
-				own = typeof w.getComputedStyle === 'function' ? w.getComputedStyle(docEl) : null;
-			} catch (e) {
-				own = null;
-			}
-			Object.keys(values).forEach(function (name) {
-				if (!copiedVars[name] && own && String(own.getPropertyValue(name) || '').trim()) return;
-				docEl.style.setProperty(name, values[name]);
-				copiedVars[name] = true;
-			});
-		}
-
-		// Reads the Highcharts defaults this build injects with every chart (its own palette and neutral colors), by
-		// drawing a hidden renderer in the widget's document. Cached per Highcharts namespace.
-		function highchartsDefaults(H, names, colors) {
-			if (buildDefaults && buildDefaults.H === H) return buildDefaults.styles;
-			var w = win();
-			var styles = null;
-			if (typeof H.Renderer === 'function' && w.document) {
-				styles = readHighchartsStyles(w, w.document, names, colors, function (probe) {
-					var renderer = new H.Renderer(probe, 10, 10);
-					return function () { renderer.destroy(); };
-				});
-			}
-			buildDefaults = { H: H, styles: styles };
-			return styles;
-		}
-
-		// Returns the portal's Highcharts palette (resolved colors, null where unresolved) and copies the portal's
-		// CSS variables into the widget. The dashboard page's values win; gaps use this build's defaults.
+		// Returns the portal's Highcharts palette as concrete colors. Highcharts 13 keeps its palette in CSS variables
+		// that each chart's renderer injects, so a hidden renderer is drawn in the widget's document while the colors
+		// are read. Cached per Highcharts namespace.
 		function portalPalette(H) {
+			if (paletteCache && paletteCache.H === H) return paletteCache.colors;
 			var w = win();
-			var names = highchartsCssVars(H);
 			var options = null;
 			try {
 				options = typeof H.getOptions === 'function' ? H.getOptions() : null;
@@ -891,32 +817,28 @@
 				options = null;
 			}
 			var raw = options && Array.isArray(options.colors) ? options.colors : [];
-			var page = { values: {}, colors: [] };
-			try {
-				var pageWindow = H.win || w.parent;
-				if (pageWindow && pageWindow !== w) page = readHighchartsStyles(pageWindow, H.doc || pageWindow.document, names, raw);
-			} catch (e) {
-				/* cross-origin parent... */
+			var colors = [];
+			if (raw.length && w.document) {
+				colors = readHighchartsColors(w, w.document, raw, typeof H.Renderer === 'function' ? function (probe) {
+					var renderer = new H.Renderer(probe, 10, 10);
+					return function () { renderer.destroy(); };
+				} : null).filter(Boolean);
 			}
-			copyCssVars(page.values);
-			var gaps = raw.some(function (c, i) { return !page.colors[i]; });
-			var defaults = gaps ? highchartsDefaults(H, names, raw) : null;
-			return raw.map(function (c, i) { return page.colors[i] || (defaults && defaults.colors[i]) || null; });
+			paletteCache = { H: H, colors: colors };
+			return colors;
 		}
 
 		/**
 		 * Returns the default palette charts use for series, slices and bars without their own color: the colors set
-		 * with configure({ colors }), else the portal's Highcharts palette (its var(--highcharts-color-N) colors as the
-		 * dashboard page defines them, then as the Highcharts build defaults them), else the SDK's built-in palette.
-		 * On a dashboard this also copies the portal's Highcharts CSS variables into the widget's document.
+		 * with configure({ colors }), else the portal's Highcharts palette, else the SDK's built-in palette.
 		 *
 		 * @returns {Array<string>} Colors.
 		 */
 		charts.palette = function () {
 			if (cfg.colors) return cfg.colors.slice();
 			var H = charts.highcharts();
-			var colors = H ? portalPalette(H).filter(Boolean) : [];
-			return colors.length ? colors : DEFAULT_COLORS.slice();
+			var colors = H ? portalPalette(H) : [];
+			return (colors.length ? colors : DEFAULT_COLORS).slice();
 		};
 
 		function highchartsName(H) {
