@@ -1,15 +1,21 @@
 <!--
-	Example LogicMonitor Text widget that plots an instance graph with lm-charts.js. Pick a resource, datasource,
-	instance and graph, and the widget draws the graph's lines in a time chart, plus a bar chart comparing each line's
-	average. The charts use the portal's own Highcharts when the widget is on a dashboard, and fall back to Apache
-	ECharts (loaded from jsDelivr) otherwise. The status line shows which engine drew them. Both charts reload the
-	current selection every minute.
+	Example LogicMonitor Text widget that shows an instance graph in every visualization lm-charts.js offers. Pick a
+	resource, datasource, instance and graph, and the widget draws the fetched data as line, area and column graphs, bar
+	charts of each line's average and latest value, pie and donut charts, a gauge per line and, when the chart engine
+	supports it, a network diagram of the instance and its lines. The charts use the portal's own Highcharts when the
+	widget is on a dashboard, and fall back to Apache ECharts (loaded from jsDelivr) otherwise. The status line shows
+	which engine drew them. The charts reload the current selection every minute.
 
 	SDK commands this script helps demonstrate:
 	- handle.refreshEvery()
 	- lm.auth.fromTokens()
 	- lm.charts.barChart()
+	- lm.charts.formatValue()
 	- lm.charts.fromGraphData()
+	- lm.charts.highcharts()
+	- lm.charts.networkChart()
+	- lm.charts.palette()
+	- lm.charts.pieChart()
 	- lm.charts.timeChart()
 	- lm.charts.toCategories()
 	- lm.context.onReady()
@@ -36,8 +42,7 @@
 	</select>
 </div>
 <div id="status">&nbsp;</div>
-<div id="timeChart" style="height: 300px;">Choose a resource, datasource, instance and graph.</div>
-<div id="averages" style="height: 180px;">&nbsp;</div>
+<div id="charts">Choose a resource, datasource, instance and graph.</div>
 
 <!-- Load the SDK first, then the charts add-on, which adds lm.charts... -->
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
@@ -54,11 +59,106 @@
 		var graphSelect = document.getElementById("graphSelect");
 		var rangeSelect = document.getElementById("rangeSelect");
 		var status = document.getElementById("status");
+		var chartsBox = document.getElementById("charts");
 
-		// Chart handles, kept so later selections update the same charts...
-		var timeChart = null;
-		var averages = null;
+		// The sections currently drawn ({ section, box, handles }), kept so refreshes can update their charts in place...
+		var drawn = [];
+		var engine = null;
 		var request = 0;
+		var GAUGE_TRACK = "#E0E0E0";
+
+		function positive(categories) {
+			return categories.filter(function (c) { return c.value > 0; });
+		}
+
+		// One half-ring gauge per line, drawn as a half donut so it works without Highcharts' gauge modules. The arc
+		// runs from 0 to 100 for percentages, otherwise to the line's peak over the selected range...
+		function gaugeParts(series) {
+			var palette = lm.charts.palette();
+			return series.series.map(function (s, i) {
+				if (s.last === null || s.last === undefined) return null;
+				var max = series.unit === "%" ? 100 : Math.max(s.max || 0, s.last) || 1;
+				var value = Math.max(0, Math.min(s.last, max));
+				var arc = [
+					{ id: "value", name: s.name, value: value, color: s.color || palette[i % palette.length] },
+					{ id: "rest", name: "", value: max - value, color: GAUGE_TRACK }
+				];
+				var text = lm.charts.formatValue(s.last, series.unit);
+				return {
+					chart: "pieChart", height: 160, width: 220, data: arc, opts: {
+						donut: true,
+						highcharts: {
+							chart: { spacing: [4, 4, 4, 4] },
+							title: { text: text, floating: true, verticalAlign: "bottom", y: -4, style: { fontSize: "16px", fontWeight: "bold" } },
+							subtitle: { text: s.name },
+							legend: { enabled: false },
+							tooltip: { enabled: false },
+							plotOptions: {
+								pie: {
+									startAngle: -90, endAngle: 90, center: ["50%", "90%"], size: "150%",
+									showInLegend: false, enableMouseTracking: false, borderWidth: 0, dataLabels: { enabled: false }
+								}
+							}
+						},
+						echarts: {
+							legend: { show: false },
+							tooltip: { show: false },
+							title: [
+								{ text: s.name, left: "center", top: 0, textStyle: { fontSize: 12, fontWeight: "normal" } },
+								{ text: text, left: "center", bottom: 4, textStyle: { fontSize: 16 } }
+							],
+							series: [{
+								type: "pie", radius: ["60%", "100%"], center: ["50%", "85%"], startAngle: 180, endAngle: 360,
+								silent: true, label: { show: false },
+								data: arc.map(function (a) { return { name: a.name, value: a.value, itemStyle: { color: a.color } }; })
+							}]
+						}
+					}
+				};
+			}).filter(Boolean);
+		}
+
+		// The graph as a network: the graph in the middle, linked to a node per line labeled with its latest value...
+		function networkParts(series) {
+			var nodes = [{ id: "graph", label: series.title || "Graph", radius: 18 }];
+			var links = [];
+			series.series.forEach(function (s) {
+				nodes.push({ id: s.id, label: s.name + ": " + lm.charts.formatValue(s.last, series.unit), color: s.color, radius: 10 });
+				links.push({ from: "graph", to: s.id });
+			});
+			return [{ chart: "networkChart", height: 320, data: { nodes: nodes, links: links }, opts: {} }];
+		}
+
+		// Every visualization, in the order drawn. Each turns the series into the charts for its section. Gauges carry
+		// their values in their overrides, which update() keeps, so a refresh redraws them instead of updating them.
+		// seriesType names a Highcharts module the section needs...
+		var SECTIONS = [
+			{ title: "Line graph", parts: function (s) { return [{ chart: "timeChart", height: 260, data: s, opts: {} }]; } },
+			{ title: "Area graph", parts: function (s) { return [{ chart: "timeChart", height: 260, data: s, opts: { area: true } }]; } },
+			{ title: "Column graph", parts: function (s) { return [{ chart: "timeChart", height: 260, data: s, opts: { type: "bar" } }]; } },
+			{ title: "Bar chart: average per line", parts: function (s) {
+				return [{ chart: "barChart", height: 200, data: lm.charts.toCategories(s, "avg"), opts: { name: "Average", unit: s.unit } }];
+			} },
+			{ title: "Horizontal bar chart: latest value per line", parts: function (s) {
+				return [{ chart: "barChart", height: 200, data: lm.charts.toCategories(s, "last"), opts: { name: "Latest", unit: s.unit, horizontal: true } }];
+			} },
+			{ title: "Pie chart: latest values", parts: function (s) {
+				return [{ chart: "pieChart", height: 260, data: positive(lm.charts.toCategories(s, "last")), opts: { name: "Latest", unit: s.unit } }];
+			} },
+			{ title: "Donut chart: average values", parts: function (s) {
+				return [{ chart: "pieChart", height: 260, data: positive(lm.charts.toCategories(s, "avg")), opts: { name: "Average", unit: s.unit, donut: true } }];
+			} },
+			{ title: "Gauges: latest values", redraw: true, parts: gaugeParts },
+			{ title: "Network diagram: the graph and its lines", seriesType: "networkgraph", parts: networkParts }
+		];
+
+		// Whether the engine that drew the first chart can draw this section...
+		function supported(section) {
+			if (!section.seriesType || engine === "echarts") return true;
+			var H = lm.charts.highcharts();
+			var types = H && (H.seriesTypes || (H.SeriesRegistry && H.SeriesRegistry.seriesTypes));
+			return !!(types && types[section.seriesType]);
+		}
 
 		function fillSelect(select, defaultText, options) {
 			select.textContent = "";
@@ -86,17 +186,102 @@
 				start: end - Number(rangeSelect.value), end: end
 			});
 			if (requestId !== request) return undefined;
-			// Convert the graph's timestamps and lines into series once, then feed both charts...
+			// Convert the graph's timestamps and lines into series once, then feed every chart...
 			return lm.charts.fromGraphData(graph);
 		}
 
 		function showStatus(series) {
-			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + timeChart.engine + ", updated " + new Date().toLocaleTimeString() + ".";
+			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + engine + ", updated " + new Date().toLocaleTimeString() + ".";
 		}
 
 		function showError(e) {
 			status.textContent = "Error: " + e.message;
 			lm.error(e);
+		}
+
+		function addBox(parent, part) {
+			var box = document.createElement("div");
+			box.style.height = part.height + "px";
+			if (part.width) {
+				box.style.width = part.width + "px";
+				box.style.display = "inline-block";
+			}
+			parent.appendChild(box);
+			return box;
+		}
+
+		function clearCharts() {
+			drawn.forEach(function (d) { d.handles.forEach(function (handle) { handle.destroy(); }); });
+			drawn = [];
+			chartsBox.textContent = "";
+		}
+
+		// Draws a section's charts into its box, replacing any it already holds. Returns false when the user picked
+		// something else while it was drawing...
+		async function drawSection(d, series, requestId) {
+			d.handles.forEach(function (handle) { handle.destroy(); });
+			d.handles = [];
+			d.box.textContent = "";
+			var parts = d.section.parts(series);
+			if (!parts.length) d.box.textContent = "No values to show.";
+			for (var i = 0; i < parts.length; i++) {
+				// The first chart picks the engine (and loads ECharts if Highcharts isn't reachable); the rest use the same one...
+				var opts = Object.assign({ engine: engine || undefined }, parts[i].opts);
+				var handle = await lm.charts[parts[i].chart](addBox(d.box, parts[i]), parts[i].data, opts);
+				if (requestId !== request) {
+					handle.destroy();
+					return false;
+				}
+				if (!engine) engine = handle.engine;
+				d.handles.push(handle);
+			}
+			return true;
+		}
+
+		// Text widgets aren't redrawn by the dashboard's refresh interval, so the line graph reloads the current
+		// selection every minute. One fetch feeds every chart, so the loader updates them all itself and returns
+		// undefined, leaving refreshEvery nothing more to update...
+		async function refresh() {
+			var requestId = request;
+			try {
+				var latest = await loadSeries();
+				if (!latest) return undefined;
+				for (var i = 0; i < drawn.length; i++) {
+					var d = drawn[i];
+					var parts = d.section.parts(latest);
+					if (!d.section.redraw && parts.length === d.handles.length) {
+						parts.forEach(function (part, j) { d.handles[j].update(part.data); });
+					} else if (!(await drawSection(d, latest, requestId))) {
+						return undefined;
+					}
+				}
+				showStatus(latest);
+			} catch (e) {
+				showError(e);
+			}
+			return undefined;
+		}
+
+		// Draws every section the engine supports, each under a heading...
+		async function showSeries(series) {
+			var requestId = request;
+			clearCharts();
+			engine = null;
+			for (var i = 0; i < SECTIONS.length; i++) {
+				// The first section draws before this check, so the engine is known by the time a section needs it...
+				if (engine && !supported(SECTIONS[i])) continue;
+				var heading = document.createElement("h4");
+				heading.textContent = SECTIONS[i].title;
+				heading.style.margin = "16px 0 4px";
+				var d = { section: SECTIONS[i], box: document.createElement("div"), handles: [] };
+				chartsBox.appendChild(heading);
+				chartsBox.appendChild(d.box);
+				drawn.push(d);
+				if (!(await drawSection(d, series, requestId))) return;
+			}
+			// The line graph is never redrawn by a refresh, so its timer keeps running...
+			if (drawn.length && drawn[0].handles.length) drawn[0].handles[0].refreshEvery(60000, refresh, { onError: showError });
+			showStatus(series);
 		}
 
 		async function drawGraph() {
@@ -109,26 +294,7 @@
 
 				// lm.charts.configure({ engine: "echarts" });
 
-				var categories = lm.charts.toCategories(series, "avg");
-				if (timeChart) {
-					timeChart.update(series);
-					averages.update(categories);
-				} else {
-					// The first call picks the engine (and loads ECharts if Highcharts isn't reachable); update() redraws the same charts afterwards...
-					timeChart = await lm.charts.timeChart("timeChart", series);
-					averages = await lm.charts.barChart("averages", categories, { name: "Average" });
-
-					// Text widgets aren't redrawn by the dashboard's refresh interval, so reload the current selection every
-					// minute. One fetch feeds both charts: refreshEvery updates the time chart with the returned series...
-					timeChart.refreshEvery(60000, async function () {
-						var latest = await loadSeries();
-						if (!latest) return undefined;
-						averages.update(lm.charts.toCategories(latest, "avg"));
-						showStatus(latest);
-						return latest;
-					}, { onError: showError });
-				}
-				showStatus(series);
+				await showSeries(series);
 			} catch (e) {
 				if (requestId === request) showError(e);
 			}
@@ -174,7 +340,6 @@
 		instanceSelect.addEventListener("change", drawGraph);
 		graphSelect.addEventListener("change", drawGraph);
 		rangeSelect.addEventListener("change", drawGraph);
-
 		try {
 			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName", maxItems: 1000 });
 			fillSelect(resourceSelect, "Choose a resource...", devices.map(function (d) { return { value: d.id, text: d.displayName }; }));
