@@ -160,6 +160,37 @@ test('normalizeColor adds "#" to bare hex colors and leaves other colors alone',
 	assert.strictEqual(charts.networkChartOption({ nodes: [{ id: 1, color: '31FF47' }], links: [{ from: 1, to: 1, color: 'fff' }] }).series[0].links[0].lineStyle.color, '#fff');
 });
 
+test('formatValue uses SI prefixes, limits decimals and adds the unit', () => {
+	assert.strictEqual(charts.formatValue(18153745.2064, 'bps'), '18.15 Mbps');
+	assert.strictEqual(charts.formatValue(46089638.4), '46.09M');
+	assert.strictEqual(charts.formatValue(150000000), '150M');
+	assert.strictEqual(charts.formatValue(123.456, 'ms'), '123.5 ms');
+	assert.strictEqual(charts.formatValue(0.12345), '0.12');
+	assert.strictEqual(charts.formatValue(-2500, 'bps'), '-2.5 kbps');
+	assert.strictEqual(charts.formatValue(45.678, '%'), '45.68%');
+	assert.strictEqual(charts.formatValue('12'), '12');
+	assert.strictEqual(charts.formatValue(null, 'bps'), '-');
+	assert.strictEqual(charts.formatValue('No Data'), '-');
+});
+
+test('chart builders format tooltip values and sample large ECharts lines', () => {
+	const series = charts.fromGraphData(graphData);
+	const option = charts.timeChartOption(series);
+	assert.strictEqual(option.tooltip.valueFormatter(18153745.2064), '18.15 Mbps');
+	assert.strictEqual(option.yAxis.axisLabel.formatter(50000000), '50M');
+	assert.strictEqual(option.series[0].sampling, 'lttb');
+	assert.strictEqual(charts.timeChartOption(series, { unit: '' }).tooltip.valueFormatter(2500), '2.5k');
+
+	const point = { color: '#00D6FF', y: 18153745.2064, series: { name: 'Inbound' } };
+	const line = charts.timeChartConfig(series).tooltip.pointFormatter.call(point);
+	assert.strictEqual(line, '<span style="color:#00D6FF">\u25CF</span> Inbound: <b>18.15 Mbps</b><br/>');
+	const slice = charts.pieChartConfig([], { unit: 'alerts' }).tooltip.pointFormatter.call({ color: 'red', y: 3, percentage: 37.5, series: { name: 'Value' } });
+	assert.strictEqual(slice, '<span style="color:red">\u25CF</span> Value: <b>3 alerts</b> (37.5%)<br/>');
+	assert.match(charts.barChartConfig([]).tooltip.pointFormatter.call(point), /<b>18\.15M<\/b>/);
+	assert.strictEqual(charts.pieChartOption([], { unit: 'alerts' }).tooltip.valueFormatter(3), '3 alerts');
+	assert.strictEqual(charts.barChartOption([]).tooltip.valueFormatter(1500), '1.5k');
+});
+
 test('fromGraphData converts second timestamps to milliseconds and tolerates empty input', () => {
 	assert.deepStrictEqual(charts.fromGraphData(widgetData.cgraph).values, [[1700000000000, 10], [1700000060000, 20]]);
 	assert.deepStrictEqual(charts.fromGraphData(null), { kind: 'series', title: '', unit: '', series: [], values: [], from: null, to: null });
@@ -249,7 +280,8 @@ test('pieChartOption and barChartOption map slices and categories with per-item 
 	const categories = [{ id: 'a', name: 'A', value: 1, color: '#DA331A' }, { id: 'b', name: 'B', value: 2, color: null }];
 	const bar = charts.barChartOption(categories, { name: 'Avg' });
 	assert.deepStrictEqual(bar.xAxis, { type: 'category', data: ['A', 'B'] });
-	assert.deepStrictEqual(bar.yAxis, { type: 'value' });
+	assert.strictEqual(bar.yAxis.type, 'value');
+	assert.strictEqual(bar.yAxis.axisLabel.formatter(50000000), '50M');
 	assert.strictEqual(bar.series[0].name, 'Avg');
 	assert.deepStrictEqual(bar.series[0].data, [{ value: 1, itemStyle: { color: '#DA331A' } }, { value: 2, itemStyle: { color: '#2196F3' } }]);
 	const horizontal = charts.barChartOption({ categories }, { horizontal: true, color: '#111111' });
@@ -370,9 +402,12 @@ test('renderers init charts in the container, merge overrides, update, resize an
 	const pie = await lm.charts.pieChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }]);
 	assert.strictEqual(pie.chart.opts.renderer, 'canvas');
 	assert.strictEqual(pie.chart.calls[0].option.series[0].type, 'pie');
-	// A second render in the same container disposes the first chart...
+	// A second render in the same container destroys the first chart's handle...
+	const pieChart = pie.chart;
 	const bar = await lm.charts.barChart(elements.chart, [{ id: 'a', name: 'A', value: 1 }], { autoResize: false });
-	assert.ok(pie.chart.disposed);
+	assert.ok(pieChart.disposed);
+	assert.strictEqual(pie.chart, null);
+	assert.ok(observers[1].disconnected);
 	assert.strictEqual(bar.chart.calls[0].option.series[0].type, 'bar');
 	assert.strictEqual(observers.length, 2);
 	const net = await lm.charts.networkChart(elements.chart, { nodes: [{ id: 'n', status: 'warning' }], links: [] });
@@ -508,8 +543,10 @@ test('engine selection uses Highcharts under auto and falls back to ECharts when
 	assert.ok(H.charts[0] === undefined, 'the Highcharts chart in the container is destroyed first');
 	await assert.rejects(lm.charts.networkChart('a', { nodes: [] }, { engine: 'highcharts' }), (e) => e instanceof lmDefault.LMError && /has no networkgraph series type/.test(e.message));
 	H.seriesTypes.networkgraph = {};
+	const netChart = net.chart;
 	assert.strictEqual((await lm.charts.networkChart('a', { nodes: [] })).engine, 'highcharts');
-	assert.ok(net.chart.disposed, 'the ECharts chart in the container is disposed first');
+	assert.ok(netChart.disposed, 'the ECharts chart in the container is disposed first');
+	assert.strictEqual(net.chart, null);
 
 	assert.strictEqual((await lm.charts.pieChart('a', [], { engine: 'echarts' })).engine, 'echarts');
 	lm.charts.configure({ engine: 'echarts' });
@@ -612,6 +649,52 @@ test('palette() reads the portal palette from a hidden Highcharts renderer, once
 	assert.deepStrictEqual(lm.charts.palette(), ['#abcdef', 'red']);
 	lm.charts.configure({ colors: null });
 	assert.strictEqual(lm.charts.palette()[0], '#2caffe');
+});
+
+test('palette() retries the portal palette when reading it found nothing', () => {
+	const H = stubHighcharts();
+	const { win } = makeWindow({ parent: { _Highcharts: H } });
+	const onlyVars = () => ({ colors: ['var(--highcharts-color-0)'] });
+	withHighchartsPalette(H, win, {});
+	H.getOptions = onlyVars;
+	const lm = makeLM(win);
+	assert.strictEqual(lm.charts.palette()[0], '#2196F3');
+	const state = withHighchartsPalette(H, win, { '--highcharts-color-0': '#2caffe' });
+	H.getOptions = onlyVars;
+	assert.deepStrictEqual(lm.charts.palette(), ['#2caffe']);
+	lm.charts.palette();
+	assert.strictEqual(state.rendered, 1);
+});
+
+test('Highcharts reflow is left to the SDK with autoResize, and live charts are destroyed on pagehide', async () => {
+	const H = stubHighcharts();
+	const ec = stubECharts();
+	const { win, elements } = makeWindow({ parent: { _Highcharts: H } });
+	const listeners = {};
+	win.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
+	win.echarts = ec;
+	elements.a = {};
+	elements.b = {};
+	elements.c = {};
+	const lm = makeLM(win);
+
+	const hc = await lm.charts.timeChart('a', charts.fromGraphData(graphData));
+	assert.strictEqual(hc.chart.config.chart.reflow, false);
+	const fixed = await lm.charts.barChart('b', [], { autoResize: false });
+	assert.strictEqual(fixed.chart.config.chart, undefined);
+	const ecHandle = await lm.charts.pieChart('c', [], { engine: 'echarts' });
+	const hcChart = hc.chart;
+	const ecChart = ecHandle.chart;
+	assert.strictEqual(listeners.pagehide.length, 1);
+
+	// A page kept in the back/forward cache keeps its charts...
+	listeners.pagehide[0]({ persisted: true });
+	assert.ok(!hcChart.destroyed);
+	listeners.pagehide[0]({ persisted: false });
+	assert.ok(hcChart.destroyed);
+	assert.ok(ecChart.disposed);
+	assert.deepStrictEqual([hc.chart, fixed.chart, ecHandle.chart], [null, null, null]);
+	assert.deepStrictEqual(H.charts.filter(Boolean), []);
 });
 
 test('palette() falls back to the built-in palette without a readable portal palette', () => {

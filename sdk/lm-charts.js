@@ -126,6 +126,29 @@
 		return /^([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? '#' + s : s;
 	}
 
+	var SI_PREFIXES = ['', 'k', 'M', 'G', 'T', 'P', 'E'];
+
+	/**
+	 * Formats a value for tooltips and axis labels: SI prefixes from 1000 up (18153745.2064 "bps" becomes
+	 * "18.15 Mbps", and without a unit "18.15M"), at most 2 decimals (1 from 100 up), and the unit, if any.
+	 *
+	 * @param {*} value - Number.
+	 * @param {string} [unit] - Unit, such as "bps" or "%".
+	 * @returns {string} Formatted value, or "-" for missing values.
+	 */
+	function formatValue(value, unit) {
+		var n = toNumber(value);
+		if (n === null) return '-';
+		var i = 0;
+		while (Math.abs(n) >= 1000 && i < SI_PREFIXES.length - 1) {
+			n /= 1000;
+			i++;
+		}
+		var text = n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 100 ? 1 : 2 });
+		var suffix = SI_PREFIXES[i] + (unit || '');
+		return text + (unit && unit !== '%' ? ' ' : '') + suffix;
+	}
+
 	// ------------------------------------------------------------
 	// Adapters (pure)...
 
@@ -326,6 +349,15 @@
 		return option;
 	}
 
+	function valueFormatter(unit) {
+		return function (value) { return formatValue(value, unit); };
+	}
+
+	// Value axis with SI labels ("50M"), matching Highcharts' axis labels...
+	function valueAxisOption() {
+		return { type: 'value', axisLabel: { formatter: function (value) { return formatValue(value); } } };
+	}
+
 	function colorAt(color, i, palette) {
 		var colors = palette && palette.length ? palette : DEFAULT_COLORS;
 		return normalizeColor(color) || colors[i % colors.length];
@@ -336,7 +368,8 @@
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
 	 * @param {object} [opts] - type ('line' default or 'bar'), area (fill every series), title (value axis name),
-	 *   zoom (false hides the zoom slider and wheel zoom), colors (palette for series without a color).
+	 *   unit (for tooltip values; defaults to the series unit), zoom (false hides the zoom slider and wheel zoom),
+	 *   colors (palette for series without a color).
 	 * @returns {object} ECharts option.
 	 */
 	function timeChartOption(normalized, opts) {
@@ -345,13 +378,14 @@
 		var values = n.values || [];
 		var list = n.series || [];
 		var zoom = o.zoom !== false;
+		var unit = o.unit !== undefined ? o.unit : n.unit;
 		var xAxis = { type: 'time' };
 		if (n.from) xAxis.min = n.from;
 		if (n.to) xAxis.max = n.to;
-		var yAxis = { type: 'value' };
+		var yAxis = valueAxisOption();
 		if (o.title || n.unit) yAxis.name = o.title || n.unit;
 		return withEChartsPalette({
-			tooltip: { trigger: 'axis' },
+			tooltip: { trigger: 'axis', valueFormatter: valueFormatter(unit) },
 			legend: { show: list.length > 0, type: 'scroll', top: 0 },
 			grid: { top: 40, right: 24, bottom: zoom ? 64 : 32, left: 56 },
 			xAxis: xAxis,
@@ -369,6 +403,7 @@
 				if (series.type === 'line') {
 					series.showSymbol = false;
 					series.connectNulls = false;
+					series.sampling = 'lttb';
 					series.lineStyle = { color: color, width: 2 };
 					if (o.area || s.type === 'area' || s.type === 'stack') series.areaStyle = { opacity: 0.35 };
 				}
@@ -382,14 +417,15 @@
 	 * Builds an ECharts pie option from slices.
 	 *
 	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
-	 * @param {object} [opts] - donut (true for a ring), colors (palette for slices without a color).
+	 * @param {object} [opts] - donut (true for a ring), unit (for tooltip values), colors (palette for slices without
+	 *   a color).
 	 * @returns {object} ECharts option.
 	 */
 	function pieChartOption(slices, opts) {
 		var o = opts || {};
 		var list = Array.isArray(slices) ? slices : (slices && slices.slices) || [];
 		return withEChartsPalette({
-			tooltip: { trigger: 'item' },
+			tooltip: { trigger: 'item', valueFormatter: valueFormatter(o.unit) },
 			legend: { type: 'scroll', bottom: 0 },
 			series: [{
 				type: 'pie',
@@ -407,16 +443,16 @@
 	 *
 	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
 	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal,
-	 *   colors (palette; bars without a color use its first color).
+	 *   unit (for tooltip values), colors (palette; bars without a color use its first color).
 	 * @returns {object} ECharts option.
 	 */
 	function barChartOption(categories, opts) {
 		var o = opts || {};
 		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
 		var categoryAxis = { type: 'category', data: list.map(function (c) { return c.name; }) };
-		var valueAxis = { type: 'value' };
+		var valueAxis = valueAxisOption();
 		return withEChartsPalette({
-			tooltip: { trigger: 'axis' },
+			tooltip: { trigger: 'axis', valueFormatter: valueFormatter(o.unit) },
 			grid: { top: 24, right: 24, bottom: 32, left: o.horizontal ? 96 : 56 },
 			xAxis: o.horizontal ? valueAxis : categoryAxis,
 			yAxis: o.horizontal ? categoryAxis : valueAxis,
@@ -482,12 +518,21 @@
 		return base;
 	}
 
+	// Tooltip line for one point, with the value formatted like formatValue (and the share of the total for pies)...
+	function highchartsPointFormatter(unit, withPercent) {
+		return function () {
+			var percent = withPercent && typeof this.percentage === 'number' ? ' (' + this.percentage.toFixed(1) + '%)' : '';
+			return '<span style="color:' + this.color + '">\u25CF</span> ' + this.series.name + ': <b>' + formatValue(this.y, unit) + '</b>' + percent + '<br/>';
+		};
+	}
+
 	/**
 	 * Builds a Highcharts time series config from normalized series. Times show in the browser's time zone.
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
 	 * @param {object} [opts] - type ('line' default or 'bar' for columns), area (fill every series), title (value axis
-	 *   title), zoom (false turns off drag-to-zoom), colors (palette for series without a color).
+	 *   title), unit (for tooltip values; defaults to the series unit), zoom (false turns off drag-to-zoom), colors
+	 *   (palette for series without a color).
 	 * @returns {object} Highcharts config.
 	 */
 	function timeChartConfig(normalized, opts) {
@@ -502,7 +547,7 @@
 			chart: o.zoom === false ? {} : { zoomType: 'x', zooming: { type: 'x' } },
 			time: { useUTC: false },
 			legend: { enabled: list.length > 0 },
-			tooltip: { shared: true },
+			tooltip: { shared: true, pointFormatter: highchartsPointFormatter(o.unit !== undefined ? o.unit : n.unit) },
 			xAxis: xAxis,
 			yAxis: { title: { text: o.title || n.unit || null } },
 			plotOptions: { series: { connectNulls: false, marker: { enabled: false } }, area: { fillOpacity: 0.35 } },
@@ -525,7 +570,7 @@
 	 *
 	 * @param {Array<object>|object} slices - Output of toSlices, or fromWidgetData's { slices }.
 	 * @param {object} [opts] - donut (true for a ring), name (series name shown in the tooltip, default "Value"),
-	 *   colors (palette for slices without a color).
+	 *   unit (for tooltip values), colors (palette for slices without a color).
 	 * @returns {object} Highcharts config.
 	 */
 	function pieChartConfig(slices, opts) {
@@ -541,7 +586,7 @@
 		};
 		if (o.donut) series.innerSize = '50%';
 		return deepMerge(highchartsBase(o), {
-			tooltip: { pointFormat: '{series.name}: <b>{point.y}</b> ({point.percentage:.1f}%)' },
+			tooltip: { pointFormatter: highchartsPointFormatter(o.unit, true) },
 			plotOptions: { pie: { showInLegend: true } },
 			series: [series]
 		});
@@ -552,7 +597,7 @@
 	 *
 	 * @param {Array<object>|object} categories - Output of toCategories, or fromWidgetData's { categories }.
 	 * @param {object} [opts] - name (series name, default "Value"), color (one color for every bar), horizontal,
-	 *   colors (palette; bars without a color use its first color).
+	 *   unit (for tooltip values), colors (palette; bars without a color use its first color).
 	 * @returns {object} Highcharts config.
 	 */
 	function barChartConfig(categories, opts) {
@@ -560,6 +605,7 @@
 		var list = Array.isArray(categories) ? categories : (categories && categories.categories) || [];
 		return deepMerge(highchartsBase(o), {
 			legend: { enabled: false },
+			tooltip: { pointFormatter: highchartsPointFormatter(o.unit) },
 			xAxis: { categories: list.map(function (c) { return c.name; }), title: { text: null } },
 			yAxis: { title: { text: null } },
 			series: [{
@@ -727,6 +773,9 @@
 		var loadPromise = null;
 		var fallbackLogged = {};
 		var paletteCache = null;
+		// Live chart handles and their containers, destroyed when the widget's page goes away (see watchPageHide)...
+		var handles = new Map();
+		var pageHideWindow = null;
 
 		var charts = {
 			version: VERSION,
@@ -737,6 +786,7 @@
 			toCategories: toCategories,
 			toSlices: toSlices,
 			normalizeColor: normalizeColor,
+			formatValue: formatValue,
 			timeChartOption: timeChartOption,
 			pieChartOption: pieChartOption,
 			barChartOption: barChartOption,
@@ -806,7 +856,7 @@
 
 		// Returns the portal's Highcharts palette as concrete colors. Highcharts 13 keeps its palette in CSS variables
 		// that each chart's renderer injects, so a hidden renderer is drawn in the widget's document while the colors
-		// are read. Cached per Highcharts namespace.
+		// are read. Cached per Highcharts namespace once read (an empty result is retried on the next call).
 		function portalPalette(H) {
 			if (paletteCache && paletteCache.H === H) return paletteCache.colors;
 			var w = win();
@@ -824,7 +874,7 @@
 					return function () { renderer.destroy(); };
 				} : null).filter(Boolean);
 			}
-			paletteCache = { H: H, colors: colors };
+			if (colors.length) paletteCache = { H: H, colors: colors };
 			return colors;
 		}
 
@@ -909,6 +959,9 @@
 
 		// Removes any chart either engine already drew in the container...
 		function clearContainer(el) {
+			handles.forEach(function (container, handle) {
+				if (container === el) handle.destroy();
+			});
 			var w = win();
 			var existing = w.echarts && w.echarts.getInstanceByDom ? w.echarts.getInstanceByDom(el) : null;
 			if (existing) existing.dispose();
@@ -925,6 +978,19 @@
 			el.textContent = '';
 		}
 
+		// Highcharts charts live in the dashboard page's Highcharts (its charts list and window listeners), so charts
+		// left when the widget's iframe reloads or is removed would stay referenced there. Destroys every live chart
+		// when the widget's page is hidden for good...
+		function watchPageHide() {
+			var w = win();
+			if (pageHideWindow === w || typeof w.addEventListener !== 'function') return;
+			pageHideWindow = w;
+			w.addEventListener('pagehide', function (event) {
+				if (event && event.persisted) return;
+				Array.from(handles.keys()).forEach(function (handle) { handle.destroy(); });
+			});
+		}
+
 		function makeHandle(engine, chart, el, o, apply, resize, dispose) {
 			var stopObserving = function () {};
 			var handle = { engine: engine, chart: chart };
@@ -933,6 +999,7 @@
 				return handle;
 			};
 			handle.destroy = function () {
+				handles.delete(handle);
 				stopObserving();
 				if (handle.chart) {
 					try {
@@ -948,6 +1015,8 @@
 					if (handle.chart) resize(handle.chart);
 				}, el);
 			}
+			handles.set(handle, el);
+			watchPageHide();
 			return handle;
 		}
 
@@ -962,7 +1031,10 @@
 			if (mode !== 'echarts') {
 				var H = charts.highcharts();
 				var buildConfig = builders[kind].highcharts;
-				var config = function (input) { return deepMerge(buildConfig(input, o), o.highcharts || {}); };
+				// With autoResize the SDK reflows the chart itself, so Highcharts' own reflow (which watches from the
+				// dashboard page) is turned off...
+				var reflow = o.autoResize !== false ? { chart: { reflow: false } } : {};
+				var config = function (input) { return deepMerge(deepMerge(buildConfig(input, o), reflow), o.highcharts || {}); };
 				var first = H ? config(data) : null;
 				var problem = highchartsProblem(H, first);
 				if (!problem) {
@@ -1077,6 +1149,7 @@
 		toCategories: toCategories,
 		toSlices: toSlices,
 		normalizeColor: normalizeColor,
+		formatValue: formatValue,
 		timeChartOption: timeChartOption,
 		pieChartOption: pieChartOption,
 		barChartOption: barChartOption,

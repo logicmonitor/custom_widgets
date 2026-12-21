@@ -1622,6 +1622,19 @@ await lm.charts.pieChart("chart", slices);
 
 </details>
 
+<details>
+<summary><strong><code>lm.charts.formatValue(value, unit)</code></strong></summary>
+
+Formats a number the way chart tooltips show it: SI prefixes from 1000 up, at most 2 decimals (1 from 100 up), and the unit, if any. Missing values ("No Data", NaN, empty) become "-".
+
+```js
+lm.charts.formatValue(18153745.2064, "bps");   // "18.15 Mbps"
+lm.charts.formatValue(46089638.4);             // "46.09M"
+lm.charts.formatValue(45.678, "%");            // "45.68%"
+```
+
+</details>
+
 ### Renderers
 
 Every renderer takes `(container, data, opts)`, where `container` is an element or element id, and resolves to a handle:
@@ -1639,6 +1652,7 @@ Common options:
 | --- | --- |
 | `engine` | `auto`, `highcharts` or `echarts` for this chart (see `lm.charts.configure`). |
 | `colors` | The palette for this chart (default `lm.charts.palette()`). |
+| `unit` | The unit shown with tooltip values, such as `"bps"`. Time charts default to the graph's unit. |
 | `highcharts` | A Highcharts config merged over the generated one when Highcharts draws the chart. |
 | `echarts` | An ECharts option merged over the generated one when ECharts draws the chart. |
 | `theme` | ECharts only: a theme name, such as `"dark"`. |
@@ -1646,7 +1660,11 @@ Common options:
 | `autoResize` | Set `false` to stop resizing the chart when its container changes size. |
 | `loader` | Options passed to `loadECharts`. |
 
-In both override options, objects merge and arrays such as `series` replace the generated ones. Give both when you need the same change whichever engine draws the chart. Any placeholder text in the container (such as "Loading...") is cleared when the chart is drawn, and drawing a new chart into a container that already holds one removes the old chart.
+In both override options, objects merge and arrays such as `series` replace the generated ones. Give both when you need the same change whichever engine draws the chart. Any placeholder text in the container (such as "Loading...") is cleared when the chart is drawn, and drawing a new chart into a container that already holds one destroys the old chart's handle.
+
+Tooltip values are formatted with `lm.charts.formatValue` (for example "18.15 Mbps"), and ECharts value axes use the same short labels as Highcharts ("50M"). The Highcharts tooltip uses a `pointFormatter` function, which takes precedence over `pointFormat`. To use your own `pointFormat`, also set `pointFormatter: null` in the `highcharts` override.
+
+Charts that are still drawn when the widget's page unloads (for example when the dashboard reloads the widget) are destroyed automatically. With Highcharts, that removes them from the dashboard page's Highcharts.
 
 <details>
 <summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>
