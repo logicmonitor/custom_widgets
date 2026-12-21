@@ -86,6 +86,8 @@
 				// Ignore this result if the user picked something else in the meantime...
 				if (requestId !== request) return;
 
+				// lm.charts.configure({ engine: "echarts" });
+
 				// Convert the graph's timestamps and lines into series once, then feed both charts...
 				var series = lm.charts.fromGraphData(graph);
 				var categories = lm.charts.toCategories(series, "avg");

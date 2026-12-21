@@ -512,8 +512,10 @@
 	// ------------------------------------------------------------
 	// Highcharts config builders (pure)...
 
+	// The exporting menu is off: on LogicMonitor dashboards its items show without text, and the widget toolbar
+	// already offers full screen...
 	function highchartsBase(o) {
-		var base = { title: { text: null }, credits: { enabled: false } };
+		var base = { title: { text: null }, credits: { enabled: false }, exporting: { enabled: false } };
 		if (o && o.colors && o.colors.length) base.colors = o.colors.slice();
 		return base;
 	}

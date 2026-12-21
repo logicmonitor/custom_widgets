@@ -680,6 +680,7 @@ test('Highcharts reflow is left to the SDK with autoResize, and live charts are 
 
 	const hc = await lm.charts.timeChart('a', charts.fromGraphData(graphData));
 	assert.strictEqual(hc.chart.config.chart.reflow, false);
+	assert.deepStrictEqual(hc.chart.config.exporting, { enabled: false });
 	const fixed = await lm.charts.barChart('b', [], { autoResize: false });
 	assert.strictEqual(fixed.chart.config.chart, undefined);
 	const ecHandle = await lm.charts.pieChart('c', [], { engine: 'echarts' });

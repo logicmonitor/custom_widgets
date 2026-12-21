@@ -1664,6 +1664,8 @@ In both override options, objects merge and arrays such as `series` replace the 
 
 Tooltip values are formatted with `lm.charts.formatValue` (for example "18.15 Mbps"), and ECharts value axes use the same short labels as Highcharts ("50M"). The Highcharts tooltip uses a `pointFormatter` function, which takes precedence over `pointFormat`. To use your own `pointFormat`, also set `pointFormatter: null` in the `highcharts` override.
 
+The Highcharts exporting menu (full screen, print, download) is off, because on LogicMonitor dashboards its items show without text and the widget toolbar already offers full screen. Turn it back on with `highcharts: { exporting: { enabled: true } }`.
+
 Charts that are still drawn when the widget's page unloads (for example when the dashboard reloads the widget) are destroyed automatically. With Highcharts, that removes them from the dashboard page's Highcharts.
 
 <details>
