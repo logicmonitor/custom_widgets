@@ -1,0 +1,42 @@
+{
+  "id": 7,
+  "name": "Throughput",
+  "title": "Throughput",
+  "verticalLabel": "bps",
+  "startTime": 1700000000000,
+  "endTime": 1700000240000,
+  "timeZone": "UTC",
+  "timestamps": [1700000000000, 1700000060000, 1700000120000, 1700000180000, 1700000240000],
+  "lines": [
+    {
+      "label": "InBps",
+      "legend": "Inbound",
+      "type": "Area",
+      "color": "2196F3",
+      "visible": true,
+      "avg": 150,
+      "max": 300,
+      "min": 50,
+      "data": [50, 100, "No Data", 300, 150]
+    },
+    {
+      "label": "OutBps",
+      "legend": "Outbound",
+      "type": "Line",
+      "color": "4CAF50",
+      "visible": true,
+      "avg": "NaN",
+      "max": "NaN",
+      "min": "NaN",
+      "data": [10, null, "NaN", 40, 30]
+    },
+    {
+      "label": "Hidden",
+      "legend": "Hidden line",
+      "type": "Line",
+      "color": "000000",
+      "visible": false,
+      "data": [1, 2, 3, 4, 5]
+    }
+  ]
+}

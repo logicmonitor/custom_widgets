@@ -21,7 +21,7 @@
 (function (root) {
 	'use strict';
 
-	var VERSION = '1.0.0';
+	var VERSION = '1.0.1';
 	var VALID_VERBS = ['GET', 'POST', 'PUT', 'PATCH'];
 	var LOG_LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 
