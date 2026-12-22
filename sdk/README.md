@@ -29,7 +29,7 @@ You spend your time on what the widget shows, not on how it gets its data.
   - [Context helpers](#context-helpers)
   - [Logging](#logging)
   - [Utilities](#utilities)
-- [Charts add-on (Highcharts, with ECharts fallback)](#charts-add-on-highcharts-with-echarts-fallback)
+- [Charts add-on](#charts-add-on)
 - [Troubleshooting](#troubleshooting)
 
 ## Installation
