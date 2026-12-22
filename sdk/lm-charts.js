@@ -826,25 +826,31 @@
 		var text = formatValue(g.value, o.unit);
 		var width = gaugeLabelWidth(o);
 		var labelStyle = width ? { width: width + 'px', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } : {};
-		var plotBands = [{ from: g.min, to: g.max, color: GAUGE_TRACK_COLOR, thickness: 18 }].concat(g.bands.map(function (b) {
-			return { from: b.from, to: b.to, color: b.color, thickness: 18 };
+		var bandThickness = 20;
+		var plotBands = [{ from: g.min, to: g.max, color: GAUGE_TRACK_COLOR, thickness: bandThickness, borderRadius: 4 }].concat(g.bands.map(function (b) {
+			return { from: b.from, to: b.to, color: b.color, thickness: bandThickness, borderRadius: 4 };
 		}));
 		return deepMerge(highchartsBase(o), {
 			chart: { type: 'gauge', plotBackgroundColor: null, plotBorderWidth: 0, plotShadow: false },
-			pane: { startAngle: -90, endAngle: 89.9, background: null, center: ['50%', '75%'], size: '110%' },
+			// Leave room around the arc for scale labels, including the two endpoints.
+			pane: { startAngle: -90, endAngle: 90, background: null, center: ['50%', '73%'], size: '84%' },
 			tooltip: { formatter: function () { return (g.name ? g.name + ': ' : '') + '<b>' + text + '</b>'; } },
 			yAxis: {
 				min: g.min,
 				max: g.max,
-				tickPixelInterval: 72,
+				tickPixelInterval: 50,
 				tickPosition: 'inside',
 				tickColor: '#FFFFFF',
-				tickLength: 18,
+				tickLength: bandThickness,
 				tickWidth: 2,
-				minorTicks: false,
-				minorTickInterval: null,
+				minorTicks: true,
+				minorTickInterval: 'auto',
+				minorTickPosition: 'inside',
+				minorTickColor: '#FFFFFF',
+				minorTickLength: 6,
+				minorTickWidth: 1,
 				lineWidth: 0,
-				labels: { distance: -32, formatter: function () { return formatValue(this.value, '', 1); } },
+				labels: { distance: 9, style: { fontSize: '11px' }, formatter: function () { return formatValue(this.value, '', 1); } },
 				plotBands: plotBands
 			},
 			series: [{
@@ -865,7 +871,7 @@
 						return '<span style="font-size:18px">' + text + '</span>' + name;
 					}
 				},
-				dial: { radius: '50%', backgroundColor: GAUGE_NEEDLE_COLOR, baseWidth: 10, baseLength: '0%', rearLength: '0%' },
+				dial: { radius: '65%', backgroundColor: GAUGE_NEEDLE_COLOR, baseWidth: 8, topWidth: 2, baseLength: '45%', rearLength: '0%' },
 				pivot: { backgroundColor: GAUGE_NEEDLE_COLOR, radius: 6 }
 			}]
 		});
