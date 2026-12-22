@@ -1420,9 +1420,9 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 
 </details>
 
-## Charts add-on (Highcharts, with ECharts fallback)
+## Charts add-on
 
-`lm-charts.js` is an optional add-on that plots SDK data. On a dashboard it draws with the portal's own [Highcharts](https://www.highcharts.com), and anywhere Highcharts can't be reached it falls back to [Apache ECharts](https://echarts.apache.org). It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
+`lm-charts.js` is an optional add-on that plots SDK data. By default it draws with the portal's built-in charting engine [Highcharts](https://www.highcharts.com), but makes [Apache ECharts](https://echarts.apache.org) available as well depending on your preference. It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
 
 ```html
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
@@ -1432,15 +1432,18 @@ await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is 
 The add-on works in three steps:
 
 1. **Adapters** turn API responses into a small, normalized shape: series for time charts, slices for pie charts, categories for bar charts. They are plain functions that make no requests.
-2. **Renderers** pick an engine and draw a chart into an element.
+2. **Renderers** pick an engine–HighCharts (the default) or ECharts–and draw a chart into an element.
 3. Each renderer returns a **handle** you use to update or remove the chart.
 
 ```html
 <div id="chart" style="height: 300px;">Loading...</div>
 <script>
 	lm.context.onReady(async function () {
+		// Get the current time as a timestamp in seconds...
 		var end = Math.floor(Date.now() / 1000);
+		// Fetch metric data for a given device ID, datasource ID, instance ID, and graph ID for the past 24 hours...
 		var graph = await lm.getGraphData(42, 1234, 5678, 7, { start: end - 86400, end: end });
+		// Plot the data as a graph...
 		var chart = await lm.charts.timeChart("chart", lm.charts.fromGraphData(graph));
 	});
 </script>
@@ -1451,12 +1454,12 @@ The add-on works in three steps:
 
 ### Engines and licenses
 
-- **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_Highcharts` (a Highmaps build, which includes the core Highcharts chart API). Because the widget's iframe is same-origin with the dashboard, the add-on uses that copy in place and draws into elements inside your widget. It never downloads Highcharts, and it uses whatever version and series types the portal's build has.
-- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, `networkgraph` for network diagrams, or `gauge` for speedometers), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it.
+- **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_Highcharts` (a Highmaps build, which includes the core Highcharts chart API). The SDK uses whatever version and series types the portal's build has.
+- **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, `networkgraph` or for network diagrams), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it. You can also specify to use ECharts for any visualization if you prefer it over Highcharts.
 
 Every handle says which engine drew it (`handle.engine`). [examples/chart-data-probe.html](examples/chart-data-probe.html) shows what your portal's Highcharts offers.
 
-Give each chart container a height (for example `style="height: 300px;"`). Both engines size the chart to its container.
+Give each chart container a height (for example `style="height: 300px;"`, or a percentage height). Both engines size the chart to its container.
 
 ### Engine selection and loading
 
