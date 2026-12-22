@@ -308,8 +308,8 @@ test('networkChartOption builds graph nodes and links, coloring nodes by status'
 	const series = opt.series[0];
 	assert.strictEqual(series.type, 'graph');
 	assert.strictEqual(series.layout, 'force');
-	assert.strictEqual(series.roam, 'move');
-	assert.strictEqual(lmDefault.charts.networkChartOption({ nodes: [], links: [] }, { wheelZoom: true }).series[0].roam, true);
+	assert.strictEqual(series.roam, true);
+	assert.strictEqual(lmDefault.charts.networkChartOption({ nodes: [], links: [] }, { wheelZoom: false }).series[0].roam, 'move');
 	assert.deepStrictEqual(series.data.map((x) => [x.id, x.name, x.symbolSize, x.itemStyle.color]), [
 		['1', 'core', 40, '#DA331A'], ['2', 'edge', 24, '#abcdef'], ['3', '3', 24, '#9E9E9E']
 	]);
@@ -553,6 +553,42 @@ test('gaugeChart falls back to ECharts without the Highcharts gauge series type,
 	elements.a.clientWidth = 300;
 	hc.update(43);
 	assert.strictEqual(hc.chart.updates[0].cfg.series[0].dataLabels.style.width, '284px', 'the container width is read on update');
+});
+
+test('ECharts charts let the wheel scroll the page unless the wheelZoom key is held', async () => {
+	const { win, elements } = makeWindow();
+	win.echarts = stubECharts();
+	const listeners = [];
+	elements.a = {
+		addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture }),
+		removeEventListener: (type, fn, capture) => {
+			const i = listeners.findIndex((l) => l.type === type && l.fn === fn && l.capture === capture);
+			if (i >= 0) listeners.splice(i, 1);
+		}
+	};
+	const lm = makeLM(win);
+	const wheel = (init) => {
+		const e = Object.assign({ altKey: false, ctrlKey: false, shiftKey: false, stopped: false }, init);
+		e.stopPropagation = () => { e.stopped = true; };
+		listeners.filter((l) => l.type === 'wheel').forEach((l) => l.fn(e));
+		return e.stopped;
+	};
+
+	const handle = await lm.charts.timeChart('a', charts.fromGraphData(graphData), { engine: 'echarts', autoResize: false });
+	assert.deepStrictEqual(listeners.map((l) => [l.type, l.capture]), [['wheel', true], ['mousewheel', true]]);
+	assert.strictEqual(wheel({}), true, 'a plain wheel turn never reaches ECharts');
+	assert.strictEqual(wheel({ altKey: true }), false);
+	handle.destroy();
+	assert.strictEqual(listeners.length, 0);
+
+	await lm.charts.networkChart('a', { nodes: [], links: [] }, { engine: 'echarts', autoResize: false, wheelZoom: 'shift' });
+	assert.strictEqual(wheel({ altKey: true }), true);
+	assert.strictEqual(wheel({ shiftKey: true }), false);
+	await lm.charts.timeChart('a', charts.fromGraphData(graphData), { engine: 'echarts', autoResize: false, wheelZoom: false });
+	assert.strictEqual(listeners.length, 2, 'drawing again replaces the previous guard');
+	assert.strictEqual(wheel({ altKey: true }), true);
+	await lm.charts.timeChart('a', charts.fromGraphData(graphData), { engine: 'echarts', autoResize: false, wheelZoom: true });
+	assert.strictEqual(listeners.length, 0);
 });
 
 test('highcharts() checks the parent window first, for _Highcharts, _HighCharts and Highcharts', () => {

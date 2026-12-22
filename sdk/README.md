@@ -1730,7 +1730,7 @@ await lm.charts.barChart("chart", lm.charts.toCategories(series, "avg"), { name:
 <details>
 <summary><strong><code>lm.charts.networkChart(container, network, opts)</code> (async)</strong></summary>
 
-Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highcharts draws it only when the portal's copy includes the `networkgraph` module; otherwise `auto` uses ECharts, where the diagram can also be panned by dragging the background. ECharts can't limit graph zooming to a modifier key, so the mouse wheel scrolls the page unless you pass `wheelZoom: true`, which makes every wheel turn zoom the diagram.
+Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highcharts draws it only when the portal's copy includes the `networkgraph` module; otherwise `auto` uses ECharts, where the diagram can also be panned by dragging the background and zoomed by holding Option (Alt on Windows) while turning the mouse wheel; a plain wheel turn scrolls the page. `wheelZoom` works as it does for `timeChart`.
 
 - **Nodes:** `{ id, label or name, color, status, radius }`. Each node is colored by `color`, then by `status` (any value `lm.getStatusColor` accepts), then gray.
 - **Links:** `{ id, from, to, label, color }`.

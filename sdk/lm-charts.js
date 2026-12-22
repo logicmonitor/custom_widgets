@@ -424,15 +424,37 @@
 	}
 
 	/**
-	 * Reads the wheelZoom option for ECharts. Without the modifier key held, the wheel scrolls the page.
+	 * Reads the wheelZoom option for ECharts: 'alt' (default; Option on a Mac), 'ctrl', 'shift', true (zoom on every
+	 * wheel turn) or false (never).
 	 *
-	 * @param {object} o - Options; wheelZoom is 'alt' (default; Option on a Mac), 'ctrl', 'shift', true (zoom on
-	 *   every wheel turn) or false (never).
+	 * @param {object} o - Options.
 	 * @returns {string|boolean} ECharts zoomOnMouseWheel value.
 	 */
 	function wheelZoomSetting(o) {
 		var v = o.wheelZoom;
 		return v === true || v === false || v === 'ctrl' || v === 'shift' ? v : 'alt';
+	}
+
+	/**
+	 * Keeps wheel events away from an ECharts chart unless the wheelZoom key is held. ECharts cancels every wheel
+	 * event over a zoomable area (even when its own zoomOnMouseWheel setting ignores it), which stops the page from
+	 * scrolling; stopping the event in the capture phase, before it reaches ECharts, leaves the scroll to the browser.
+	 *
+	 * @param {Element} el - Chart container.
+	 * @param {string|boolean} key - wheelZoomSetting value.
+	 * @returns {Function} Removes the guard.
+	 */
+	function guardWheel(el, key) {
+		if (key === true || !el || typeof el.addEventListener !== 'function') return function () {};
+		var onWheel = function (e) {
+			if (key === false || !e[key + 'Key']) e.stopPropagation();
+		};
+		el.addEventListener('wheel', onWheel, true);
+		el.addEventListener('mousewheel', onWheel, true);
+		return function () {
+			el.removeEventListener('wheel', onWheel, true);
+			el.removeEventListener('mousewheel', onWheel, true);
+		};
 	}
 
 	/**
@@ -549,7 +571,7 @@
 	 * @param {{nodes: Array<object>, links: Array<object>}} network - nodes ({ id, label|name, color, status, radius })
 	 *   and links ({ id, from, to, label, color }).
 	 * @param {object} [opts] - layout ('force' default or 'circular'), statusColor function (status, fallback), defaultColor,
-	 *   wheelZoom (only true zooms with the wheel; ECharts graphs have no modifier setting, so others pan only).
+	 *   wheelZoom (false turns zooming off; other values zoom, and networkChart limits the wheel to the modifier key).
 	 * @returns {object} ECharts option.
 	 */
 	function networkChartOption(network, opts) {
@@ -561,7 +583,7 @@
 		var series = {
 			type: 'graph',
 			layout: layout,
-			roam: wheelZoomSetting(o) === true ? true : 'move',
+			roam: wheelZoomSetting(o) === false ? 'move' : true,
 			draggable: true,
 			label: { show: true, position: 'right' },
 			data: (net.nodes || []).map(function (node) {
@@ -1347,11 +1369,15 @@
 			var echarts = await charts.loadECharts(o.loader);
 			clearContainer(el);
 			var ecChart = echarts.init(el, o.theme || null, { renderer: o.renderer || 'canvas' });
+			var unguardWheel = guardWheel(el, wheelZoomSetting(o));
 			ecChart.setOption(option(data));
 			return makeHandle('echarts', ecChart, el, o,
 				function (chart, input) { chart.setOption(option(input), { notMerge: true }); },
 				function (chart) { chart.resize(); },
-				function (chart) { if (!(chart.isDisposed && chart.isDisposed())) chart.dispose(); });
+				function (chart) {
+					unguardWheel();
+					if (!(chart.isDisposed && chart.isDisposed())) chart.dispose();
+				});
 		}
 
 		/**
