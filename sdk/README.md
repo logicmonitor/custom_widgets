@@ -191,6 +191,7 @@ Updates the SDK configuration and returns `lm`, so calls can be chained. Unknown
 | `window` | the real window | Replacement window object, mainly for tests of the `lm.context` helpers. |
 
 ```js
+// Name this widget in logs, enable debug messages, and allow up to four retries.
 lm.configure({ widgetName: "Capacity Widget", logLevel: "debug", retry: { max: 4 } });
 ```
 
@@ -202,7 +203,9 @@ lm.configure({ widgetName: "Capacity Widget", logLevel: "debug", retry: { max: 4
 Creates a new, independent SDK instance with its own configuration, token cache, logger and queues. Use it when one page needs to talk to the API with different credentials, or when you want logging settings that do not affect other scripts. The global `lm` is itself a default instance.
 
 ```js
+// Create a separate SDK instance with its own credentials and log name.
 var other = lm.create({ bearerToken: "...", widgetName: "Other" });
+// Fetch at most ten alerts using that instance.
 var alerts = await other.getAlerts({ maxItems: 10 });
 ```
 
@@ -241,7 +244,9 @@ Reads credentials from hidden widget token elements, applies them with `lm.confi
 Returns the CSRF token used by session auth. The token is cached (see `csrfTtlMs`), and concurrent callers share one request. Pass `true` to bypass the cache. You rarely need this directly because `lm.client.request` calls it for you and refreshes once automatically on a 401 or 403.
 
 ```js
+// Get the CSRF token, using the cached token when available.
 var token = await lm.auth.getCsrfToken();
+// Bypass the cache to fetch a fresh token.
 var fresh = await lm.auth.getCsrfToken(true);
 ```
 
@@ -253,6 +258,7 @@ var fresh = await lm.auth.getCsrfToken(true);
 Returns the active auth mode: `'bearer'`, `'lmv1'` or `'session'`.
 
 ```js
+// Configure the access ID and key used to sign LMv1 requests.
 lm.configure({ accessId: "id", accessKey: "key" });
 lm.auth.mode();   // "lmv1"
 ```
@@ -265,7 +271,9 @@ lm.auth.mode();   // "lmv1"
 Returns an LMv1 `Authorization` header value. The signature is the base64 encoding of the hex-encoded HMAC-SHA256 of `verb + epoch + body + resourcePath`. The body is included only for `POST`, `PUT` and `PATCH`. `resourcePath` is the path without the base and query string (for example `/device/devices`). `epoch` is in milliseconds and defaults to now.
 
 ```js
+// Configure the credentials used to sign the request.
 lm.configure({ accessId: "id", accessKey: "key" });
+// Sign a GET request for this API path to build the authorization header.
 var header = await lm.auth.signLMv1("GET", "/device/devices");
 // "LMv1 id:<signature>:<epoch>"
 ```
@@ -305,11 +313,14 @@ Retries and failures:
 - Any other failure throws an [`LMError`](#errors).
 
 ```js
+// Fetch device 42 and request only its ID and display name.
 var device = await lm.client.request({ path: "/device/devices/42", query: { fields: "id,displayName" } });
 
+// Update the same device with a PATCH request.
 await lm.client.request({
 	path: "/device/devices/42",
 	verb: "PATCH",
+	// Send the new description as the request body.
 	body: { description: "Updated from a widget" }
 });
 ```
@@ -322,6 +333,7 @@ await lm.client.request({
 Shorthand for a single `GET`. `opts` may contain `version`, `signal` and `retry`.
 
 ```js
+// Fetch one page with up to five devices and two fields per item.
 var response = await lm.get("/device/devices", { size: 5, fields: "id,displayName" });
 // response.items, response.total
 ```
@@ -348,11 +360,14 @@ Fetches every page of a list endpoint and returns `{ items, total }`. It starts 
 | `params` | Extra query parameters to send on every page. |
 
 ```js
+// Fetch all pages of devices whose host status is normal.
 var result = await lm.getAll("/device/devices", {
 	filter: 'hostStatus:"normal"',
 	fields: "id,displayName",
+	// Log progress after each page.
 	onProgress: function (loaded, total) { lm.debug("Loaded " + loaded + " of " + total); }
 });
+// Report the number of items fetched and the API's total.
 lm.info(result.items.length + " of " + result.total + " devices");
 ```
 
@@ -375,9 +390,12 @@ Every SDK failure (bad usage, network failure, HTTP error status, unparsable JSO
 
 ```js
 try {
+	// Try to fetch a device by ID...
 	await lm.getDevice(999999999);
 } catch (e) {
+	// Handle a LogicMonitor 404 as a missing device...
 	if (e instanceof lm.LMError && e.status === 404) lm.warn("No such device");
+	// Propagate any other error to the caller...
 	else throw e;
 }
 ```
@@ -399,13 +417,18 @@ try {
 | `get`, `getAll`, `getItems`, `first`, `getById`, `count` | Run (async) | Send the request and return results. |
 
 ```js
+// Start a query for devices...
 var items = await lm.query("devices")
 	.addQuery("hostStatus", "normal")        // equals
 	.addQuery("displayName", "~", "prod")    // contains
+	// Add an alternative match for devices whose name differs from lab...
 	.addOrQuery("name", "!=", "lab")
+	// Return only the ID and display name...
 	.fields("id,displayName")
 	.orderBy("displayName")                  // or orderByDesc
+	// Cap the total number of results...
 	.limit(500)
+	// Run the query and return the matching items...
 	.getItems();
 ```
 
@@ -436,7 +459,9 @@ Starts a query. `resource` is a friendly name from the table below or any path b
 | `roles` | `/setting/roles` |
 
 ```js
+// Start a query using the devices shortcut...
 var q = lm.query("devices");
+// Query a device's properties by supplying the endpoint path directly...
 var custom = lm.query("/device/devices/42/properties");
 ```
 
@@ -448,6 +473,7 @@ var custom = lm.query("/device/devices/42/properties");
 Same as `addQuery`, but joins the condition to the previous one with LogicMonitor's OR (`||`).
 
 ```js
+// Match names containing either web or app...
 lm.query("devices").addQuery("name", "~", "web").addOrQuery("name", "~", "app");
 // filter: name~"web"||name~"app"
 ```
@@ -473,9 +499,13 @@ Adds a condition that is ANDed with the others. With two arguments the operator 
 LogicMonitor's own operators (`:`, `!:`, `>:`, `<:`) are accepted too. An unsupported operator throws an `LMError`.
 
 ```js
+// Combine the filters below with AND.
 lm.query("devices")
+	// Keep devices with a normal host status...
 	.addQuery("hostStatus", "normal")
-	.addQuery("id", ">=", 100)
+	// Keep devices of type ID 1 or above...
+	.addQuery("deviceType", ">=", 1)
+	// Keep display names containing prod.
 	.addQuery("displayName", "~", "prod");
 // filter: hostStatus:"normal",id>:100,displayName~"prod"
 ```
@@ -488,6 +518,7 @@ lm.query("devices")
 Adds a raw LogicMonitor filter expression as an AND condition. Use it for syntax the builder doesn't cover. An empty value is ignored.
 
 ```js
+// Supply a raw API filter for uncleared alerts above severity 3...
 lm.query("alerts").addRawFilter("severity>:3,cleared:false");
 ```
 
@@ -499,6 +530,7 @@ lm.query("alerts").addRawFilter("severity>:3,cleared:false");
 Returns the number of matching items without downloading them. If the API doesn't report a usable total (alerts), it pages through the ids and counts them.
 
 ```js
+// Count uncleared critical alerts without fetching the full alert list...
 var critical = await lm.query("alerts").addQuery("severity", 4).addQuery("cleared", false).count();
 ```
 
@@ -510,6 +542,7 @@ var critical = await lm.query("alerts").addQuery("severity", 4).addQuery("cleare
 Sets the fields to return, as a comma separated string or an array. Requesting fewer fields makes responses much smaller. If unspecified then all fields will be returned.
 
 ```js
+// Request two fields by passing their names as an array...
 lm.query("devices").fields(["id", "displayName"]);
 ```
 
@@ -521,6 +554,7 @@ lm.query("devices").fields(["id", "displayName"]);
 Returns the first matching item, or `null` when nothing matches. Requests only one item.
 
 ```js
+// Read the first device with this display name...
 var device = await lm.query("devices").addQuery("displayName", "web01").first();
 ```
 
@@ -532,6 +566,7 @@ var device = await lm.query("devices").addQuery("displayName", "web01").first();
 Fetches a single page, starting at `offset` (default 0), and returns `{ items, total }`. `total` is LogicMonitor's reported total, which can be negative for endpoints such as alerts.
 
 ```js
+// Fetch one page of up to 50 devices starting at offset 100...
 var page = await lm.query("devices").pageSize(50).get(100);
 ```
 
@@ -543,6 +578,7 @@ var page = await lm.query("devices").pageSize(50).get(100);
 Fetches every page (see `lm.getAll`) and returns `{ items, total }`.
 
 ```js
+// Fetch every page of devices whose host status is dead...
 var result = await lm.query("devices").addQuery("hostStatus", "dead").getAll();
 ```
 
@@ -554,6 +590,7 @@ var result = await lm.query("devices").addQuery("hostStatus", "dead").getAll();
 Fetches one item by id (`<path>/<id>`). Honors `.fields()`. Filters are not applied.
 
 ```js
+// Fetch device 42 with the selected fields...
 var device = await lm.query("devices").fields("id,displayName,hostStatus").getById(42);
 ```
 
@@ -565,6 +602,7 @@ var device = await lm.query("devices").fields("id,displayName,hostStatus").getBy
 Inspect what will be sent without making a request. `getFilter()` returns the assembled filter string. `getParams(offset)` returns the query parameter object (`size`, `offset`, `fields`, `sort`, `filter`, plus anything added with `param`). Useful for debugging.
 
 ```js
+// Build a query without sending it to the API...
 var q = lm.query("devices").addQuery("hostStatus", "normal").fields("id").orderBy("id");
 q.getFilter();     // 'hostStatus:"normal"'
 q.getParams(0);    // { size: 1000, offset: 0, fields: "id", sort: "+id", filter: 'hostStatus:"normal"' }
@@ -578,6 +616,7 @@ q.getParams(0);    // { size: 1000, offset: 0, fields: "id", sort: "+id", filter
 Returns the same data as getAll() but with less to unwrap. Using `.getAll()` will return `{items, total}`, while `.getItems()` returns just `items` (a plain array). Both make the same requests and page the same way, so there is no performance difference.
 
 ```js
+// Fetch the matching devices across pages and return only the items...
 var devices = await lm.query("devices").fields("id,displayName").getItems();
 ```
 
@@ -589,6 +628,7 @@ var devices = await lm.query("devices").fields("id,displayName").getItems();
 Limits the total number of items returned by `getAll()` and `getItems()`. When `n` is smaller than the page size, the page size is reduced to `n` too, so no extra items are downloaded.
 
 ```js
+// Return up to ten alerts, sorted newest first...
 var newest = await lm.query("alerts").orderByDesc("startEpoch").limit(10).getItems();
 ```
 
@@ -600,7 +640,9 @@ var newest = await lm.query("alerts").orderByDesc("startEpoch").limit(10).getIte
 Sets a callback for `getAll()` and `getItems()`, called after each page with `(loaded, total)`.
 
 ```js
+// Register a callback to report pagination progress...
 lm.query("devices").onProgress(function (loaded, total) {
+	// Display how many items have loaded out of the reported total...
 	status.textContent = loaded + " of " + total;
 });
 ```
@@ -613,6 +655,7 @@ lm.query("devices").onProgress(function (loaded, total) {
 Sorts ascending (`+field`) or descending (`-field`). Only one sort field is kept; the last call wins.
 
 ```js
+// Sort alerts by start time, newest first...
 lm.query("alerts").orderByDesc("startEpoch");
 ```
 
@@ -624,6 +667,7 @@ lm.query("alerts").orderByDesc("startEpoch");
 Sets the page size used for requests (1 to 1000, default 1000).
 
 ```js
+// Request up to 200 devices per page...
 lm.query("devices").pageSize(200);
 ```
 
@@ -635,6 +679,7 @@ lm.query("devices").pageSize(200);
 Adds an extra query parameter sent with every request (for example `format` or `start`).
 
 ```js
+// Pass needMessage through as an API query parameter...
 lm.query("alerts").param("needMessage", true);
 ```
 
@@ -646,7 +691,9 @@ lm.query("alerts").param("needMessage", true);
 Attaches an `AbortSignal` so the request (and any further pages) can be cancelled.
 
 ```js
+// Create a controller that can cancel the request...
 var controller = new AbortController();
+// Pass its signal to the query before fetching items...
 var pending = lm.query("devices").signal(controller.signal).getItems();
 controller.abort();    // pending rejects with an AbortError
 ```
@@ -684,17 +731,20 @@ Shortcuts are thin wrappers over the query builder for common requests. **All sh
 | `lm.getWidgets(opts)` | widgets |
 
 ```js
-// Object of field/value matches
+// Object of field/value matches...
 var normal = await lm.getDevices({ filter: { hostStatus: "normal" }, fields: "id,displayName" });
 
 // Array of [field, operator, value]
+// Select uncleared alerts at severity 3 or higher...
 var recent = await lm.getAlerts({
+	// Sort by start time, newest first...
 	filter: [["cleared", "=", false], ["severity", ">=", 3]],
+	// Cap the result at 100 alerts...
 	sort: "-startEpoch",
 	maxItems: 100
 });
 
-// Raw filter string
+// Raw filter string...
 var prod = await lm.getDevices({ filter: 'displayName~"prod"' });
 ```
 
@@ -712,6 +762,7 @@ var prod = await lm.getDevices({ filter: 'displayName~"prod"' });
 | `lm.getWidget(id, opts)` | One widget. |
 
 ```js
+// Fetch one device, including its custom properties...
 var device = await lm.getDevice(42, { fields: "id,displayName,customProperties" });
 var alert = await lm.getAlert("DS12345");    // alert ids are strings
 ```
@@ -729,7 +780,9 @@ These take a parent id first and then the usual list `opts`, and return arrays.
 | `lm.getProperties(deviceId, opts)` | The resource's properties. |
 
 ```js
+// Find the DataSource attached to device 42...
 var dds = await lm.getDeviceDataSources(42, { filter: { dataSourceName: "SNMP_Network_Interfaces" } });
+// List instances using the device DataSource ID...
 var instances = await lm.getDeviceInstances(42, dds[0].id);
 ```
 
@@ -763,6 +816,7 @@ var same = await lm.getDatasourceId(1234);     // 1234 (no request)
 The easiest way to list a datasource's instances on a resource. It resolves the datasource name to an id, finds the resource's device datasource, and lists its instances. Returns an empty array if the datasource is not applied to the resource, and throws if the datasource name doesn't exist. `opts` takes the usual list options.
 
 ```js
+// Look up the named DataSource on device 42 and return selected fields for its instances...
 var cpus = await lm.getDatasourceInstances(42, "SNMP_Network_Interfaces", { fields: "id,name,alertStatus" });
 ```
 
@@ -774,7 +828,9 @@ var cpus = await lm.getDatasourceInstances(42, "SNMP_Network_Interfaces", { fiel
 Returns the record linking a resource to a datasource (the "device datasource"), or `null` when the datasource is not applied to the resource. `datasource` is a name or datasource id. The record's `id` is what `getDeviceInstances`, `getInstanceData` and `getGraphData` need, and it is different from the datasource id.
 
 ```js
+// Find the named DataSource attached to device 42...
 var dds = await lm.getDeviceDataSource(42, "SNMP_Network_Interfaces");
+// Log its device DataSource ID when a match exists...
 if (dds) lm.info("Device datasource id: " + dds.id);
 ```
 
@@ -791,6 +847,7 @@ Returns data for one instance graph.
 | `signal` | An `AbortSignal`. |
 
 ```js
+// Fetch 24 hours of data for graph 7 on the selected instance...
 var graph = await lm.getGraphData(42, dds.id, instance.id, 7, { start: now - 86400, end: now });
 ```
 
@@ -808,7 +865,9 @@ Returns time series data for one instance. Without `start` and `end`, LogicMonit
 | `signal` | An `AbortSignal`. |
 
 ```js
+// Convert the current time to Unix seconds...
 var now = Math.floor(Date.now() / 1000);
+// Fetch the past hour of datapoint history for the selected instance...
 var data = await lm.getInstanceData(42, dds.id, instance.id, { start: now - 3600, end: now });
 // data.dataPoints, data.time, data.values
 ```
@@ -821,7 +880,9 @@ var data = await lm.getInstanceData(42, dds.id, instance.id, { start: now - 3600
 Reads a property from a device object that was fetched with property fields. Searches `customProperties`, `systemProperties`, `autoProperties`, then `inheritedProperties`, in that order, and returns the first match. Returns `fallback` if not found. This is synchronous and makes no request.
 
 ```js
+// Fetch the device and include all supported property groups...
 var device = await lm.getDevice(42, { fields: "id,customProperties,systemProperties,autoProperties,inheritedProperties" });
+// Read the location property, using Unknown when it is absent...
 var site = lm.getProperty(device, "location", "Unknown");
 ```
 
@@ -847,6 +908,7 @@ Aliases `warn`, `ack`, `acked` and `clear` are accepted. Numeric alert severitie
 lm.getStatusColor("critical");      // "#DA331A"
 lm.getStatusColor(3);               // "#F57202"
 lm.getStatusColor("bogus", "#999"); // "#999"
+// Color the row by alert severity, with a transparent fallback...
 row.style.backgroundColor = lm.getStatusColor(alert.severity, "transparent");
 ```
 
@@ -863,6 +925,7 @@ Returns the data behind a dashboard widget.
 | `signal` | An `AbortSignal`. |
 
 ```js
+// Fetch the data for dashboard widget 1234...
 var data = await lm.getWidgetData(1234);
 ```
 
@@ -900,6 +963,7 @@ An object holding the CSS selectors for LogicMonitor's generated markup. If a po
 | `title` | `p.MuiTypography-root` | `widgetTitle()` |
 
 ```js
+// Override the CSS selector used to find the widget title...
 lm.context.selectors.title = "h2.newTitleClass";
 ```
 
@@ -909,6 +973,7 @@ lm.context.selectors.title = "h2.newTitleClass";
 Returns the current height of this document's `<html>` element in pixels. Unlike `scrollHeight`, it can be smaller than the iframe, but once the iframe has been sized the `<html>` element may be stretched to match it (for example in quirks mode), so the value can grow without shrinking. To resize a frame that may need to shrink, use `lm.context.measureContentHeight()` or `lm.context.fitFrameToContent()` instead.
 
 ```js
+// Get the widget content height in pixels...
 var px = lm.context.contentHeight();
 ```
 
@@ -922,6 +987,7 @@ Returns the real content height in pixels, even after the iframe has been sized.
 Note: It briefly collapses the iframe to `0px`, measures the `<html>` element, and restores the previous height. This happens synchronously, so nothing is painted at the collapsed size. 
 
 ```js
+// Measure how much vertical space the widget content needs...
 var px = lm.context.measureContentHeight();
 ```
 
@@ -933,6 +999,7 @@ var px = lm.context.measureContentHeight();
 Resizes this widget's iframe to fit its content, growing or shrinking as needed, and returns the content height in pixels. This is `measureContentHeight()` followed by `resizeFrame()`.
 
 ```js
+// Fit the frame to its content whenever the observed size changes...
 lm.context.observeSize(lm.context.fitFrameToContent);
 ```
 
@@ -945,6 +1012,7 @@ Returns the numeric id of the current dashboard, taken from the parent page's UR
 
 ```js
 var id = lm.context.dashboardId();   // "2338"
+// Use the dashboard ID to fetch its details...
 var dashboard = await lm.getDashboard(id);
 ```
 
@@ -956,7 +1024,9 @@ var dashboard = await lm.getDashboard(id);
 Deletes a cookie (`path` defaults to `/`).
 
 ```js
+// Get the current widget ID for the cookie name...
 var widgetId = lm.context.widgetId();
+// Delete the cookie for this widget...
 lm.context.deleteCookie("myPrefs_" + widgetId);
 ```
 
@@ -968,7 +1038,9 @@ lm.context.deleteCookie("myPrefs_" + widgetId);
 Returns the decoded value of a cookie, or `null` if it doesn't exist.
 
 ```js
+// Get the current widget ID for the cookie name...
 var widgetId = lm.context.widgetId();
+// Read the widget's cookie as a raw string...
 var raw = lm.context.getCookie("myPrefs_" + widgetId);
 ```
 
@@ -980,9 +1052,13 @@ var raw = lm.context.getCookie("myPrefs_" + widgetId);
 Reads a cookie and parses it as JSON, returning `fallback` (default `null`) if the cookie is missing or isn't valid JSON.
 
 ```js
+// Create a cookie key scoped to the current dashboard and widget...
 var key = lm.context.scopedKey("prefs");
+// Save view preferences as JSON...
 lm.context.setCookie(key, { zoom: 5, layer: "traffic" });
+// Read the saved preferences or use a default zoom when the cookie is unavailable...
 var prefs = lm.context.getJsonCookie(key, { zoom: 3 });
+// Remove the saved preferences...
 lm.context.deleteCookie(key);
 ```
 
@@ -996,6 +1072,7 @@ Reads the text of a hidden element that holds a widget token (for example `##api
 ```html
 <div id="regionToken" style="display:none">##region##</div>
 <script>
+	// Read the rendered dashboard token, with us-east as the default...
 	var region = lm.context.getToken("regionToken", "us-east");
 </script>
 ```
@@ -1008,7 +1085,9 @@ Reads the text of a hidden element that holds a widget token (for example `##api
 Adds a `<style>` element to the parent page once, identified by `id`. The widget's card lives in the parent page, outside your iframe, so rules that target it (for example hover effects) must go there. Returns `true` if the style exists afterward (including when it was already added), `false` if the parent isn't reachable.
 
 ```js
+// Add a hover style to the parent dashboard document...
 lm.context.injectParentStyle("myWidgetStyle", ".myWidget:hover { border: 1px solid #ddd !important; }");
+// Apply the class to this widget so the style takes effect...
 lm.context.widgetContainer().classList.add("myWidget");
 ```
 
@@ -1022,6 +1101,7 @@ To style content your widget renders itself, use `lm.context.injectStyle` instea
 Adds a `<style>` element to this widget's own document once, identified by `id`. Use it to style the content your widget renders (tables, lists and so on), including overriding LogicMonitor's default text widget styles. Rules that target the widget card or other parent page elements belong in `injectParentStyle` instead, because CSS does not cross the iframe boundary in either direction. Returns `true` if the style exists afterward (including when it was already added), `false` if the document is unavailable.
 
 ```js
+// Add table borders inside the widget document...
 lm.context.injectStyle("deviceTableStyle", "#deviceList table, #deviceList th, #deviceList td { border: 1px solid #ccc; }");
 ```
 
@@ -1033,6 +1113,7 @@ lm.context.injectStyle("deviceTableStyle", "#deviceList table, #deviceList th, #
 Returns `true` when the script runs inside an iframe whose parent page is readable. Returns `false` when it runs standalone or the parent is cross-origin.
 
 ```js
+// Warn when the widget is running outside a dashboard...
 if (!lm.context.isEmbedded()) lm.warn("Running outside a dashboard; parent helpers are unavailable.");
 ```
 
@@ -1044,9 +1125,12 @@ if (!lm.context.isEmbedded()) lm.warn("Running outside a dashboard; parent helpe
 Watches an element (default the `<html>` element) for size changes with a `ResizeObserver` and calls `fn` once per animation frame, no matter how many resize notifications arrive. Returns a function that stops observing. Returns a no-op function if `ResizeObserver` is unavailable.
 
 ```js
+// Watch the widget content for size changes and keep a function to stop watching...
 var stop = lm.context.observeSize(function () {
+	// Resize the frame to fit the current content...
 	lm.context.fitFrameToContent();
 });
+// Stop watching when the widget no longer needs size updates...
 // stop();
 ```
 
@@ -1058,6 +1142,7 @@ var stop = lm.context.observeSize(function () {
 Calls `fn` once the document has loaded, or immediately if it already has. This is very useful if your script performs any DOM lookups (example: `document.getElementById("resourceSelect")`) since LogicMonitor Text widgets may start to run the script before the widget's elements are fully rendered.
 
 ```js
+// Run initialization after the widget document is ready...
 lm.context.onReady(function () { init(); });
 ```
 
@@ -1069,7 +1154,9 @@ lm.context.onReady(function () { init(); });
 Returns the dashboard page's `document`, or `null` when not embedded.
 
 ```js
+// Get the parent document if it is accessible...
 var doc = lm.context.parentDocument();
+// Count its iframes, or use zero if the parent is unavailable...
 var gridCount = doc ? doc.querySelectorAll("iframe").length : 0;
 ```
 
@@ -1081,6 +1168,7 @@ var gridCount = doc ? doc.querySelectorAll("iframe").length : 0;
 Returns the portal host name.
 
 ```js
+// Read the hostname of the LogicMonitor portal...
 lm.context.portal();   // "company.logicmonitor.com"
 ```
 
@@ -1092,6 +1180,7 @@ lm.context.portal();   // "company.logicmonitor.com"
 Sets this widget's iframe height in pixels (rounded, never negative), only if it changed. Returns `true` when the height changed.
 
 ```js
+// Set the widget frame height to 300 pixels...
 lm.context.resizeFrame(300);
 ```
 
@@ -1103,6 +1192,7 @@ lm.context.resizeFrame(300);
 Replaces every character other than letters, digits, `_` and `-` with `_`, so a value is safe in a cookie name or key.
 
 ```js
+// Convert spaces and punctuation to underscores for a safe ID...
 lm.context.sanitizeId("widget 12:3");   // "widget_12_3"
 ```
 
@@ -1114,6 +1204,7 @@ lm.context.sanitizeId("widget 12:3");   // "widget_12_3"
 Builds a key unique to the current dashboard and widget: `base_dashboardId_widgetId` (`default` replaces the dashboard id when unknown, and the widget part is omitted when unknown). Use it so several widgets, or several copies of one widget, don't overwrite each other's saved settings.
 
 ```js
+// Build a key that includes the dashboard and widget IDs...
 var key = lm.context.scopedKey("mapOptions");   // "mapOptions_2338_w123"
 ```
 
@@ -1131,7 +1222,9 @@ Writes a cookie. Non-string values are stored as JSON.
 | `sameSite` | `Lax` | SameSite attribute. |
 
 ```js
+// Get the widget ID so the preference cookie is unique to this widget...
 var widgetId = lm.context.widgetId();
+// Save the zoom preference for one day...
 lm.context.setCookie("myPrefs_" + widgetId, { zoom: 5 }, { maxAge: 86400 });
 ```
 
@@ -1143,6 +1236,7 @@ lm.context.setCookie("myPrefs_" + widgetId, { zoom: 5 }, { maxAge: 86400 });
 Sets an inline style (camelCase property) only if it differs from the current value, and returns `true` when it changed something. Avoids needless layout and resize cycles, especially inside size observers.
 
 ```js
+// Set the card height only if the existing value differs...
 lm.context.setStyleIfChanged(card, "height", "80px");
 ```
 
@@ -1154,7 +1248,9 @@ lm.context.setStyleIfChanged(card, "height", "80px");
 Returns the outer styled widget card in the parent page. This is the element to style when you want to change how the widget looks (background, border, height). If LogicMonitor's markup no longer matches `lm.context.selectors.widget`, it falls back to `widgetElement()`.
 
 ```js
+// Find the dashboard element that contains the widget...
 var card = lm.context.widgetContainer();
+// Clear the card background override if that element is available...
 if (card) card.style.backgroundColor = "unset";
 ```
 
@@ -1166,6 +1262,7 @@ if (card) card.style.backgroundColor = "unset";
 Returns the nearest element with an `id` that contains the widget iframe, or `null`.
 
 ```js
+// Get the widget element in the parent dashboard...
 var element = lm.context.widgetElement();
 ```
 
@@ -1177,7 +1274,9 @@ var element = lm.context.widgetElement();
 Returns this widget's `<iframe>` element in the parent page. Uses `window.frameElement` and falls back to searching the parent page for the iframe whose window is this one. Returns `null` when unavailable.
 
 ```js
+// Find the iframe hosting this widget...
 var frame = lm.context.widgetFrame();
+// Remove the iframe border when the frame is available...
 if (frame) frame.style.border = "none";
 ```
 
@@ -1189,6 +1288,7 @@ if (frame) frame.style.border = "none";
 Returns the `id` of that element (the widget id), or `null`.
 
 ```js
+// Read the ID of the current widget...
 var widgetId = lm.context.widgetId();
 ```
 
@@ -1200,7 +1300,9 @@ var widgetId = lm.context.widgetId();
 Returns the parent element of the widget card (the dashboard grid cell), or `null`.
 
 ```js
+// Get the parent element around the widget...
 var cell = lm.context.widgetParent();
+// Align the parent's items to the end of its cross axis if it is available...
 if (cell) cell.style.alignItems = "flex-end";
 ```
 
@@ -1212,7 +1314,9 @@ if (cell) cell.style.alignItems = "flex-end";
 Returns the widget's title element in the parent page, or `null`.
 
 ```js
+// Find the widget title element...
 var title = lm.context.widgetTitle();
+// Increase its font size when the title is available...
 if (title) title.style.fontSize = "xx-large";
 ```
 
@@ -1238,12 +1342,17 @@ Messages go to the browser console with a `[widgetName]` prefix, any custom dest
 Write a message at that level. `message` can be a string, an `Error` or any object (non-strings are converted to text). `meta` is optional structured data shown next to the message in the console and sent with LM Logs entries. Messages below the current level are ignored.
 
 ```js
+// Log the full API response at debug level.
 lm.debug("Raw response", response);
+// Log a count of the loaded devices.
 lm.info("Loaded " + devices.length + " devices");
+// Warn about the missing location and include the device ID.
 lm.warn("Device has no location property", { deviceId: 42 });
 try {
+	// Try to load device 1.
 	await lm.getDevice(1);
 } catch (e) {
+	// Log the error with context about the operation that failed.
 	lm.error(e, { step: "load device" });
 }
 ```
@@ -1256,9 +1365,12 @@ try {
 Registers a custom destination. `fn` receives each entry that passes the level filter: `{ level, msg, timestamp, widget, meta }`. Exceptions thrown by a transport (a custom log destination) are ignored so they can never break the widget. Returns a function that removes the transport.
 
 ```js
+// Register a handler for log entries and keep its removal function.
 var remove = lm.logger.addTransport(function (entry) {
+	// Show only error entries in the widget banner.
 	if (entry.level === "error") errorBanner.textContent = entry.msg;
 });
+// Unregister the handler when it is no longer needed.
 // remove();
 ```
 
@@ -1270,7 +1382,9 @@ var remove = lm.logger.addTransport(function (entry) {
 `setLevel` sets the minimum level written: `'debug'`, `'info'`, `'warn'`, `'error'` or `'silent'`. It returns `lm`, and throws an `LMError` for an unknown level. `getLevel` returns the current level name. The default is `'info'`.
 
 ```js
+// Enable debug logging.
 lm.setLevel("debug");
+// Read back the active log level.
 lm.getLevel();   // "debug"
 ```
 
@@ -1281,11 +1395,15 @@ lm.getLevel();   // "debug"
 To keep log messages, configure your widget to forward them to LM Logs using the following:
 
 ```js
+// Configure forwarding to LogicMonitor Logs...
 lm.configure({
 	logs: {
+		// Turn on log forwarding...
 		enabled: true,
 		resourceId: { "system.hostname": "dashboard-widgets" },  // to match to a monitored resource
+		// Send when 50 entries are queued...
 		batchSize: 50,
+		// Send after five seconds even if the batch is still waiting for more entries...
 		flushMs: 5000
 	}
 });
@@ -1309,7 +1427,9 @@ Entries are batched and POSTed to the ingest endpoint, and flushed on batch size
 Sends the queue immediately and resolves to `true` when the batch was sent (or there was nothing to send) and `false` on failure. You rarely need it, but it is useful before navigating away.
 
 ```js
+// Queue an informational message...
 lm.info("Widget finished loading");
+// Send the current batch immediately and capture whether it succeeded...
 var ok = await lm.logger.flush();
 ```
 
@@ -1337,6 +1457,7 @@ Formats a value as the right-hand side of a LogicMonitor filter term. Numbers an
 ```js
 lm.buildFilterValue(5);          // 5
 lm.buildFilterValue('a"b');      // "a\"b"
+// Escape user input before inserting it into a filter...
 var filter = "displayName:" + lm.buildFilterValue(userInput);
 ```
 
@@ -1348,7 +1469,9 @@ var filter = "displayName:" + lm.buildFilterValue(userInput);
 Returns a wrapper that calls `fn` only after `delay` milliseconds have passed without another call, using the most recent arguments. The wrapper has a `cancel()` method that drops a pending call, for example when the widget is torn down.
 
 ```js
+// Wait for 500 ms of inactivity before loading devices...
 var refresh = lm.debounce(loadDevices, 500);
+// Restart the wait each time the user types...
 searchBox.addEventListener("input", refresh);
 
 // Later, for example when the widget is removed, drop any call that is still waiting:
@@ -1363,6 +1486,7 @@ refresh.cancel();
 Escapes `&`, `<`, `>`, `"` and `'` so a value can be inserted into HTML as text. `null` and `undefined` become an empty string. Use it before building HTML with `innerHTML` from API data such as device names or descriptions.
 
 ```js
+// Escape the display name before putting it inside HTML...
 el.innerHTML = "<b>" + lm.escapeHtml(device.displayName) + "</b>";
 ```
 
@@ -1414,6 +1538,7 @@ lm.nil(0);                // false
 Returns a promise that resolves after `ms` milliseconds. If an optional `AbortSignal` aborts first, the promise rejects with an `AbortError`. Use it for polling loops and manual backoff.
 
 ```js
+// Wait two seconds before continuing.
 await lm.sleep(2000);
 await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is called
 ```
@@ -1438,6 +1563,7 @@ The add-on works in three steps:
 ```html
 <div id="chart" style="height: 300px;">Loading...</div>
 <script>
+	// Wait until the chart container is ready...
 	lm.context.onReady(async function () {
 		// Get the current time as a timestamp in seconds...
 		var end = Math.floor(Date.now() / 1000);
@@ -1463,13 +1589,38 @@ Give each chart container a height (for example `style="height: 300px;"`, or a p
 
 ### Engine selection and loading
 
+Once `lm-sdk.js` and `lm-charts.js` are loaded, you can call a chart renderer such as `lm.charts.timeChart()` directly. The renderer finds Highcharts and checks that it supports the chart. In the default `auto` mode, it loads ECharts on demand if Highcharts is unavailable or lacks a required series type. No separate engine setup call is required.
+
+The helpers below are available to inspect the available engine, work with an engine's native API, change chart defaults, or match the chart palette in your own UI.
+
+<details>
+<summary><strong><code>lm.charts.configure(options)</code></strong></summary>
+
+Use this to change defaults for chart renderers, such as the engine, ECharts script URL, or palette. It returns `lm.charts`. To choose an engine for a single chart, pass `engine` in that renderer's options.
+
+| Option | Description |
+| --- | --- |
+| `engine` | `auto` (default) uses Highcharts when it can draw the chart and ECharts otherwise. `highcharts` throws an `LMError` instead of falling back. `echarts` always uses ECharts. |
+| `src` | A custom ECharts URL, such as a copy you host yourself. It is tried after any per-load `src` and before the pinned jsDelivr URL. |
+| `colors` | A default palette (array of colors) for every chart, in place of the portal's. `null` goes back to the portal's palette. |
+| `window` | A replacement window, for tests. |
+
+```js
+// Use ECharts by default and try this custom script URL before jsDelivr...
+lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts/6.1.0/echarts.min.js" });
+```
+
+</details>
+
 <details>
 <summary><strong><code>lm.charts.highcharts()</code></strong></summary>
 
-Returns the portal's Highcharts namespace, or `null` when none can be reached. It checks the parent (dashboard) window first and then the widget's own window, looking for `_Highcharts`, `_HighCharts` and `Highcharts` in each, and only accepts an object with a `chart()` function.
+Use this to inspect the portal's Highcharts version or available series types, or to call the native Highcharts API. It returns the existing Highcharts namespace or `null`. It checks the parent (dashboard) window first and then the widget's own window, looking for `_Highcharts`, `_HighCharts` and `Highcharts` in each, and only accepts an object with a `chart()` function.
 
 ```js
+// Get the portal's existing Highcharts namespace if it is accessible...
 var H = lm.charts.highcharts();
+// Log the build and series types it supports...
 if (H) lm.info(H.product + " " + H.version + ", series types: " + Object.keys(H.seriesTypes).join(", "));
 ```
 
@@ -1480,7 +1631,7 @@ Before drawing with Highcharts, each renderer checks that the build has every se
 <details>
 <summary><strong><code>lm.charts.loadECharts(opts)</code> (async)</strong></summary>
 
-Loads ECharts (the fallback engine) into the widget's window once, then resolves to the `echarts` namespace. If `window.echarts` is already loaded, it's used as is. Concurrent callers share one load. The renderers call it when they need ECharts, so you only need it to use ECharts directly.
+Use this when you want to call the native ECharts API. It loads ECharts into the widget's window and resolves to the `echarts` namespace. If `window.echarts` is already loaded, it reuses it. Concurrent callers share one load.
 
 Sources are tried in order until one works:
 
@@ -1491,27 +1642,12 @@ Sources are tried in order until one works:
 If every source fails (for example because a Content Security Policy blocks it), it throws an `LMError`, and a later call tries again.
 
 ```js
+// Load ECharts and get its native API...
 var echarts = await lm.charts.loadECharts();
+// Create a chart in the gauge element...
 var chart = echarts.init(document.getElementById("gauge"));
+// Draw a gauge with a CPU reading of 72...
 chart.setOption({ series: [{ type: "gauge", data: [{ value: 72, name: "CPU" }] }] });
-```
-
-</details>
-
-<details>
-<summary><strong><code>lm.charts.configure(options)</code></strong></summary>
-
-Updates the add-on's settings and returns `lm.charts`.
-
-| Option | Description |
-| --- | --- |
-| `engine` | `auto` (default) uses Highcharts when it can draw the chart and ECharts otherwise. `highcharts` throws an `LMError` instead of falling back. `echarts` always uses ECharts. Each renderer also accepts `engine` for a single chart. |
-| `src` | An ECharts URL to try first, such as a copy you host yourself. |
-| `colors` | A default palette (array of colors) for every chart, in place of the portal's. `null` goes back to the portal's palette. |
-| `window` | A replacement window, for tests. |
-
-```js
-lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts/6.1.0/echarts.min.js" });
 ```
 
 </details>
@@ -1519,16 +1655,16 @@ lm.charts.configure({ engine: "echarts", src: "https://files.example.com/echarts
 <details>
 <summary><strong><code>lm.charts.palette()</code></strong></summary>
 
-Returns the default palette: the colors charts give series, slices and bars that have no color of their own. Both engines use it, so a chart looks the same whichever engine draws it.
+Use this to match the chart colors in your own markup, such as custom legends or swatches. It returns the palette both engines use for series, slices and bars without an explicit color.
 
 1. The `colors` set with `lm.charts.configure`.
 2. The portal's Highcharts palette. Its colors are CSS variables (`var(--highcharts-color-0)` and so on) that Highcharts defines with each chart, so the SDK draws a hidden Highcharts renderer in the widget once, and reads them as concrete colors.
 3. The SDK's built-in palette, when Highcharts can't be reached.
 
-The renderers call `palette()` when they draw, so you only need it to color things yourself.
-
 ```js
+// Get the default palette used by the renderers...
 var colors = lm.charts.palette();
+// Fill the swatch with the first palette color...
 document.getElementById("swatch").style.background = colors[0];
 ```
 
@@ -1536,16 +1672,55 @@ document.getElementById("swatch").style.background = colors[0];
 
 ### Adapters
 
-Normalized series, used by time charts, look like this:
+Adapters easily turn LogicMonitor API responses or your own records into the data structures that chart renderers accept The same adapted data works with Highcharts and ECharts, so you can prepare it once and reuse it across charts.
+
+The examples below show a few ways to use each adapter. Choose a chart based on what you want to show, then use the adapted data directly or reshape it for that chart.
+
+| If you have… | Start with… | What you can show |
+| --- | --- | --- |
+| A graph response from `lm.getGraphData()` | `fromGraphData()` to keep the graph's series, labels, colors, and line types | Plot history as lines, areas, or columns with `timeChart()`. Compare peaks with `toCategories()` and `barChart()`, or show the latest value from each series in a `gaugeChart()`. |
+| Raw datapoint history from `lm.getInstanceData()` | `fromInstanceData()` to turn each selected datapoint into a series | Plot datapoint trends with `timeChart()`, compare averages with `toCategories()` and `barChart()`, or build a `networkChart()` with the instance linked to one node per datapoint. |
+| Data from an existing dashboard widget via `lm.getWidgetData()` | `fromWidgetData()` to adapt it based on the widget type | Replot `series` as history or summarize it. Show `slices` or `categories` as bars, or as a pie or donut when the values are nonnegative parts of a whole. Use a single value from either list in a gauge. |
+| Time series you want to compare by average, peak, minimum, or latest value | `toCategories()` to reduce each series to one number | Rank the results with `barChart()`, show shares with `pieChart()` when the values form a whole, or show one result against a known range with `gaugeChart()`. |
+| A list of records with a name and a number, such as alert counts by severity | `toSlices()` to map the records to chart items | Show counts by severity with `barChart()`, show their shares with a pie or donut, or extract a count for a gauge with a defined scale. |
+
+For example, one response from `lm.getGraphData()` can feed a history chart, a comparison of peak values, and a speedometer for the latest value of the first series:
+
+```js
+// Normalize the graph response once for all three charts.
+var series = lm.charts.fromGraphData(graph);
+// Plot the series over time.
+await lm.charts.timeChart("history", series);
+// Compare each series' maximum on a bar chart.
+await lm.charts.barChart("peaks", lm.charts.toCategories(series, "max"), { unit: series.unit });
+// Select the first series for the speedometer.
+var first = series.series[0];
+// Draw only when the series has a numeric latest value.
+if (first && first.last !== null) {
+	// Use a scale appropriate to the metric. This example uses a link rated at 100 Mbps.
+	await lm.charts.gaugeChart("latest", { value: first.last, name: first.name, min: 0, max: 100000000 }, {
+		// Use the graph's unit in the speedometer labels.
+		unit: series.unit
+	});
+}
+```
+
+`fromGraphData()` and `fromInstanceData()` return the same normalized series shape. `series` describes each line and its statistics. Each row in `values` starts with a timestamp in milliseconds and has one value per line, in the same order as `series`:
 
 ```js
 {
+	// Identify this object as normalized time series.
 	kind: "series",
+	// Carry the graph title into the adapted data.
 	title: "Throughput",
+	// Record the unit used to label values.
 	unit: "bps",
-	series: [{ id: "InBps", name: "Inbound", color: "#2196F3", type: "area", unit: "bps", min: 50, max: 300, avg: 150, last: 150 }],
+	// Describe each series and include its summary statistics.
+	series: [{ id: "InBps", name: "Inbound", color: "#2196F3", type: "area", unit: "bps", min: 50, max: 100, avg: 75, last: 100 }],
 	values: [[1700000000000, 50], [1700000060000, 100]],   // [time in ms, value of each series...]
+	// Record the start of the time range in milliseconds.
 	from: 1700000000000,
+	// Record the end of the time range in milliseconds.
 	to: 1700000060000
 }
 ```
@@ -1558,6 +1733,7 @@ Missing values ("No Data", NaN, empty) become `null`, which the time chart draws
 Converts `lm.getGraphData` output (or a graph widget's data) into normalized series. Each line keeps its color, legend name and line type (`line`, `area` or `stack`). It uses LogicMonitor's own min, max and avg when they are numbers, and calculates them otherwise. Lines with `visible: false` are skipped unless `opts.includeHidden` is `true`.
 
 ```js
+// Convert the graph response into normalized time series...
 var series = lm.charts.fromGraphData(graph);
 ```
 
@@ -1569,7 +1745,9 @@ var series = lm.charts.fromGraphData(graph);
 Converts `lm.getInstanceData` output into normalized series, one per datapoint. `opts.datapoints` (array or comma separated names) keeps only those datapoints. `opts.colors` maps datapoint names to colors.
 
 ```js
+// Fetch one hour of datapoint history...
 var data = await lm.getInstanceData(42, dds.id, instance.id, { start: now - 3600, end: now });
+// Keep only inbound and outbound octets when adapting the response...
 var series = lm.charts.fromInstanceData(data, { datapoints: "InOctets,OutOctets" });
 ```
 
@@ -1590,7 +1768,9 @@ Converts `lm.getWidgetData` output based on the widget type, and the result's `k
 Other widget types throw an `LMError`.
 
 ```js
+// Fetch the widget data and adapt it based on its type...
 var result = lm.charts.fromWidgetData(await lm.getWidgetData(1234));
+// Draw a pie chart when the adapter returns slices...
 if (result.kind === "slices") await lm.charts.pieChart("chart", result);
 ```
 
@@ -1602,6 +1782,7 @@ if (result.kind === "slices") await lm.charts.pieChart("chart", result);
 Builds bar chart categories with one per series, using a statistic: `avg` (default), `max`, `min` or `last`. `opts.limit` keeps the top N. `opts.order` is `desc` (default), `asc` or `none`. If `source` is an array of items, it is converted with `toSlices` and sorted.
 
 ```js
+// Keep the five series with the highest peak values...
 var busiest = lm.charts.toCategories(series, "max", { limit: 5 });
 ```
 
@@ -1613,17 +1794,26 @@ var busiest = lm.charts.toCategories(series, "max", { limit: 5 });
 Builds `{ id, name, value, color }` items from any list, skipping items without a numeric value. By default it reads the name from `label`, `legend`, `name` or `displayName`, and the value from `value`, `count` or `total`. `mapping` can give field names or functions for `id`, `label`, `value` and `color`.
 
 ```js
+// Fetch uncleared alerts with their severity...
 var alerts = await lm.getAlerts({ filter: { cleared: false }, fields: "id,severity" });
+// Create a tally keyed by severity...
 var counts = {};
+// Count each alert toward its severity bucket...
 alerts.forEach(function (a) { counts[a.severity] = (counts[a.severity] || 0) + 1; });
+// Turn the tally into one chart slice per severity...
 var slices = lm.charts.toSlices(Object.keys(counts).map(function (s) { return { severity: s, count: counts[s] }; }), {
+	// Translate each severity code into a readable label...
 	label: function (i) { return { 2: "Warning", 3: "Error", 4: "Critical" }[i.severity] || "Info"; },
+	// Use the LogicMonitor severity color, with gray as a fallback...
 	color: function (i) { return lm.getStatusColor(i.severity, "#999"); }
 });
+// Draw the resulting slices as a pie chart...
 await lm.charts.pieChart("chart", slices);
 ```
 
 </details>
+
+### Value formatting
 
 <details>
 <summary><strong><code>lm.charts.formatValue(value, unit, decimals)</code></strong></summary>
@@ -1678,8 +1868,11 @@ Charts that are still drawn when the widget's page unloads (for example when the
 The dashboard's refresh interval doesn't redraw Text widgets, so a chart keeps its first data until the widget reloads. To keep it current, give the handle a function that loads fresh data:
 
 ```js
+// Load the initial series and draw the chart...
 var chart = await lm.charts.timeChart("chart", await loadSeries());
+// Fetch fresh data and update the chart once a minute...
 var refresh = chart.refreshEvery(60000, loadSeries, {
+	// Show any refresh error next to the chart...
 	onError: function (e) { document.getElementById("status").textContent = "Error: " + e.message; }
 });
 ```
@@ -1699,10 +1892,14 @@ var refresh = chart.refreshEvery(60000, loadSeries, {
 Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or the portal's palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range. With ECharts you use the zoom slider, or hold Option (Alt on Windows) while turning the mouse wheel; a plain wheel turn scrolls the page. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title), `zoom` (`false` turns zooming off) and `wheelZoom` (the ECharts wheel-zoom key: `"alt"` by default, `"ctrl"`, `"shift"`, `true` to zoom on every wheel turn, or `false` for the slider only).
 
 ```js
+// Draw a time chart with engine-specific title options...
 var chart = await lm.charts.timeChart("chart", series, {
+	// Set the title when Highcharts renders the chart...
 	highcharts: { title: { text: series.title } },
+	// Set the same title when ECharts renders it...
 	echarts: { title: { text: series.title } }
 });
+// Replace the chart data with a newer graph response...
 chart.update(lm.charts.fromGraphData(newerGraph));
 ```
 
@@ -1714,6 +1911,7 @@ chart.update(lm.charts.fromGraphData(newerGraph));
 Draws a pie chart from slices (`toSlices`, or `fromWidgetData`'s `{ slices }` result), using each slice's color. Extra options: `donut` (`true` for a ring) and `name` (series name shown in the Highcharts tooltip).
 
 ```js
+// Draw a donut with a single green slice representing 40 Up items...
 await lm.charts.pieChart("chart", [{ id: "up", name: "Up", value: 40, color: lm.getStatusColor("cleared") }], { donut: true });
 ```
 
@@ -1725,6 +1923,7 @@ await lm.charts.pieChart("chart", [{ id: "up", name: "Up", value: 40, color: lm.
 Draws a bar chart from categories (`toCategories`, or `fromWidgetData`'s `{ categories }` result). Each bar uses its category's color, so status colors work per bar. Extra options: `name` (series name, default "Value"), `color` (one color for every bar) and `horizontal` (`true` for horizontal bars).
 
 ```js
+// Show the average for each series as a horizontal bar...
 await lm.charts.barChart("chart", lm.charts.toCategories(series, "avg"), { name: "Average", horizontal: true });
 ```
 
@@ -1741,8 +1940,11 @@ Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highchart
 Extra option for ECharts: `layout` (`force`, the default, or `circular`).
 
 ```js
+// Draw a network with two connected nodes...
 await lm.charts.networkChart("chart", {
+	// Mark the core node as critical and leave the edge node at its default status...
 	nodes: [{ id: "core", status: "critical" }, { id: "edge1" }],
+	// Connect the two nodes with a link labeled uplink...
 	links: [{ from: "core", to: "edge1", label: "uplink" }]
 });
 ```
@@ -1760,10 +1962,14 @@ Draws a speedometer: a half circle with colored bands, a needle, and the value a
 Extra options: `unit` (for the value and tooltip, such as `"%"`) and `name` (used when the gauge object has none). A name wider than the chart is cut off with an ellipsis (the tooltip shows it whole); the renderer measures the container each time the gauge is drawn or updated.
 
 ```js
+// Start the speedometer at 72.4 for CPU Busy...
 var gauge = await lm.charts.gaugeChart("chart", { value: 72.4, name: "CPU Busy" }, {
+	// Format the reading as a percentage...
 	unit: "%",
+	// Color the low and high ranges, leaving the middle as the default track...
 	bands: [{ from: 0, to: 70, color: "#55BF3B" }, { from: 90, to: 100, color: "#DF5353" }]
 });
+// Move the needle to the new reading without replacing the chart...
 gauge.update({ value: 81.2, name: "CPU Busy" });
 ```
 
@@ -1777,9 +1983,13 @@ These take the same `(data, opts)` arguments as the renderers and return what a 
 - **ECharts options:** `lm.charts.timeChartOption`, `pieChartOption`, `barChartOption`, `networkChartOption` and `gaugeChartOption`.
 
 ```js
+// Get the native Highcharts API...
 var H = lm.charts.highcharts();
+// Build the options the SDK would use for a time chart...
 var config = lm.charts.timeChartConfig(series);
+// Draw the series as smooth splines...
 config.series.forEach(function (s) { s.type = "spline"; });
+// Render the modified options directly when Highcharts is available...
 if (H) H.chart(document.getElementById("chart"), config);
 ```
 
