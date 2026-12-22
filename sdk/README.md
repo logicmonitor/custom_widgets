@@ -141,6 +141,8 @@ Try this in a second Text widget. It fetches resource status, counts resources i
 </script>
 ```
 
+![Image](https://raw.githubusercontent.com/logicmonitor/custom_widgets/main/Sample%20Dashboards/Screenshots/Basic_SDK_Chart_Example.png?raw=true)
+
 For time series, fetch a graph with `lm.getGraphData()`, adapt it with `lm.charts.fromGraphData()`, and pass the result to `lm.charts.timeChart()`. The [Adapters](#adapters) reference shows how to use the same response for several chart types. [Refreshing charts](#refreshing-charts) explains how to reuse a chart as fresh data arrives.
 
 ### Examples
@@ -152,8 +154,7 @@ Paste any of these complete examples into a Text widget's **Code View**:
 | [Device list](examples/device-list-widget.html) | Find resources with active alerts using the query builder and `lm.getAlerts()`. |
 | [Device list with severity](examples/device-list-widget2.html) | Build a table with severity icons, system information, and links to alert details. |
 | [Instance browser](examples/instance-browser-widget.html) | List DataSources for a resource, then list instances for a DataSource. |
-| [Graph widget](examples/graph-widget.html) | Choose a resource, DataSource, instance, and graph. Render the data several ways and refresh it in place. |
-| [Chart data probe](examples/chart-data-probe.html) | Inspect the portal's Highcharts build and supported series types, compare renderers, and inspect API response shapes. |
+| [Graph widgets](examples/graph-widget.html) | Choose a resource, DataSource, instance, and graph. Render the data several ways and refresh it in place. |
 | [Dashboard header](../src/Dashboard_Header_Widget.html) | Restyle a Text widget as a section header using dashboard context helpers. |
 
 You can also download and import the [Widget SDK Examples dashboard](../Sample%20Dashboards/Widget_SDK_Examples.json) from the Dashboards area of your portal.
