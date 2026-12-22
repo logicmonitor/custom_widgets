@@ -1693,7 +1693,7 @@ var refresh = chart.refreshEvery(60000, loadSeries, {
 <details>
 <summary><strong><code>lm.charts.timeChart(container, series, opts)</code> (async)</strong></summary>
 
-Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or the portal's palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range; with ECharts you use the zoom slider or mouse wheel. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title) and `zoom` (`false` turns zooming off).
+Draws a time series chart from normalized series. Lines keep their LogicMonitor colors (or the portal's palette), area and stack lines are filled, stack lines are stacked, missing values show as gaps, times show in the browser's time zone, and the value axis shows the graph's unit. The legend toggles series. With Highcharts you drag across the chart to zoom into a time range. With ECharts you use the zoom slider, or hold Option (Alt on Windows) while turning the mouse wheel; a plain wheel turn scrolls the page. Extra options: `type` (`line` or `bar`), `area` (fill every series), `title` (value axis title), `zoom` (`false` turns zooming off) and `wheelZoom` (the ECharts wheel-zoom key: `"alt"` by default, `"ctrl"`, `"shift"`, `true` to zoom on every wheel turn, or `false` for the slider only).
 
 ```js
 var chart = await lm.charts.timeChart("chart", series, {
@@ -1730,7 +1730,7 @@ await lm.charts.barChart("chart", lm.charts.toCategories(series, "avg"), { name:
 <details>
 <summary><strong><code>lm.charts.networkChart(container, network, opts)</code> (async)</strong></summary>
 
-Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highcharts draws it only when the portal's copy includes the `networkgraph` module; otherwise `auto` uses ECharts, where the diagram can also be panned and zoomed.
+Draws a network diagram from `{ nodes, links }`. Nodes can be dragged. Highcharts draws it only when the portal's copy includes the `networkgraph` module; otherwise `auto` uses ECharts, where the diagram can also be panned by dragging the background. ECharts can't limit graph zooming to a modifier key, so the mouse wheel scrolls the page unless you pass `wheelZoom: true`, which makes every wheel turn zoom the diagram.
 
 - **Nodes:** `{ id, label or name, color, status, radius }`. Each node is colored by `color`, then by `status` (any value `lm.getStatusColor` accepts), then gray.
 - **Links:** `{ id, from, to, label, color }`.

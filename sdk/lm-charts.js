@@ -424,12 +424,24 @@
 	}
 
 	/**
+	 * Reads the wheelZoom option for ECharts. Without the modifier key held, the wheel scrolls the page.
+	 *
+	 * @param {object} o - Options; wheelZoom is 'alt' (default; Option on a Mac), 'ctrl', 'shift', true (zoom on
+	 *   every wheel turn) or false (never).
+	 * @returns {string|boolean} ECharts zoomOnMouseWheel value.
+	 */
+	function wheelZoomSetting(o) {
+		var v = o.wheelZoom;
+		return v === true || v === false || v === 'ctrl' || v === 'shift' ? v : 'alt';
+	}
+
+	/**
 	 * Builds an ECharts time series option from normalized series.
 	 *
 	 * @param {object} normalized - Output of fromGraphData or fromInstanceData.
 	 * @param {object} [opts] - type ('line' default or 'bar'), area (fill every series), title (value axis name),
 	 *   unit (for tooltip values; defaults to the series unit), zoom (false hides the zoom slider and wheel zoom),
-	 *   colors (palette for series without a color).
+	 *   wheelZoom (see wheelZoomSetting), colors (palette for series without a color).
 	 * @returns {object} ECharts option.
 	 */
 	function timeChartOption(normalized, opts) {
@@ -450,7 +462,10 @@
 			grid: { top: 40, right: 24, bottom: zoom ? 64 : 32, left: 56 },
 			xAxis: xAxis,
 			yAxis: yAxis,
-			dataZoom: zoom ? [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 8 }] : [],
+			dataZoom: zoom ? [
+				{ type: 'inside', zoomOnMouseWheel: wheelZoomSetting(o), moveOnMouseWheel: false },
+				{ type: 'slider', height: 18, bottom: 8 }
+			] : [],
 			series: list.map(function (s, i) {
 				var color = colorAt(s.color, i, o.colors);
 				var series = {
@@ -533,7 +548,8 @@
 	 *
 	 * @param {{nodes: Array<object>, links: Array<object>}} network - nodes ({ id, label|name, color, status, radius })
 	 *   and links ({ id, from, to, label, color }).
-	 * @param {object} [opts] - layout ('force' default or 'circular'), statusColor function (status, fallback), defaultColor.
+	 * @param {object} [opts] - layout ('force' default or 'circular'), statusColor function (status, fallback), defaultColor,
+	 *   wheelZoom (only true zooms with the wheel; ECharts graphs have no modifier setting, so others pan only).
 	 * @returns {object} ECharts option.
 	 */
 	function networkChartOption(network, opts) {
@@ -545,7 +561,7 @@
 		var series = {
 			type: 'graph',
 			layout: layout,
-			roam: true,
+			roam: wheelZoomSetting(o) === true ? true : 'move',
 			draggable: true,
 			label: { show: true, position: 'right' },
 			data: (net.nodes || []).map(function (node) {

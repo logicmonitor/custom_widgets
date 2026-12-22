@@ -259,6 +259,12 @@ test('timeChartOption builds [t, v] pairs with null gaps, colors, fills, stacks 
 	assert.strictEqual(outbound.stack, 'stack');
 	assert.ok(outbound.areaStyle);
 	assert.deepStrictEqual(opt.dataZoom.map((z) => z.type), ['inside', 'slider']);
+	assert.strictEqual(opt.dataZoom[0].zoomOnMouseWheel, 'alt');
+	assert.strictEqual(opt.dataZoom[0].moveOnMouseWheel, false);
+	assert.strictEqual(charts.timeChartOption(n, { wheelZoom: 'ctrl' }).dataZoom[0].zoomOnMouseWheel, 'ctrl');
+	assert.strictEqual(charts.timeChartOption(n, { wheelZoom: true }).dataZoom[0].zoomOnMouseWheel, true);
+	assert.strictEqual(charts.timeChartOption(n, { wheelZoom: false }).dataZoom[0].zoomOnMouseWheel, false);
+	assert.strictEqual(charts.timeChartOption(n, { wheelZoom: 'meta' }).dataZoom[0].zoomOnMouseWheel, 'alt');
 	assert.strictEqual(opt.tooltip.trigger, 'axis');
 
 	const bars = charts.timeChartOption(n, { type: 'bar', zoom: false, title: 'Bits' });
@@ -302,7 +308,8 @@ test('networkChartOption builds graph nodes and links, coloring nodes by status'
 	const series = opt.series[0];
 	assert.strictEqual(series.type, 'graph');
 	assert.strictEqual(series.layout, 'force');
-	assert.strictEqual(series.roam, true);
+	assert.strictEqual(series.roam, 'move');
+	assert.strictEqual(lmDefault.charts.networkChartOption({ nodes: [], links: [] }, { wheelZoom: true }).series[0].roam, true);
 	assert.deepStrictEqual(series.data.map((x) => [x.id, x.name, x.symbolSize, x.itemStyle.color]), [
 		['1', 'core', 40, '#DA331A'], ['2', 'edge', 24, '#abcdef'], ['3', '3', 24, '#9E9E9E']
 	]);
