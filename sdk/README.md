@@ -1,27 +1,30 @@
 # LogicMonitor Custom Widget SDK
 
-A single-file JavaScript library that helps simplify development of custom LogicMonitor dashboard widgets.
+A JavaScript library that helps simplify development of custom LogicMonitor dashboard widgets.
 
-Writing a custom widget usually means rewriting the same plumbing each time: authenticating to the REST API, paging through large result sets, retrying rate-limited requests, and finding the widget's own elements on the dashboard page. The SDK handles those for you so you spend your time on what the widget shows, not on how it gets its data.
+Writing a custom widget usually involves the same plumbing each time: authenticating to the REST API, paging through large result sets, retrying rate-limited requests, massaging the data, finding the widget's own elements on the dashboard page, and visualizing the data. The SDK handles that hard work for you.
 
 - It handles authentication to the LogicMonitor API with your own session, a bearer token or LMv1 credentials.
 - It offers one-line helpers and a chainable query builder for common GET requests such as devices, alerts, datasource instances, and graph data.
-- It includes helpers for the dashboard page, such as styling, resizing and the dashboard ID.
-- Logging goes to the browser console, with optional forwarding to LM Logs.
+- It includes helpers for the dashboard page itself, such as getting the dashboard ID, and styling/resizing.
+- Logging errors to the browser console and optionally to LM Logs.
 
-In addition, the SDK includes a Charts component that makes visualizing your data as easy as possible.
+In addition, the SDK includes a powerful Charts component that makes visualizing your data as easy as possible.
 
 ## Contents
 
-- [Installation](#installation)
-- [Quick start](#quick-start)
-- [Examples](#examples)
-- [Authentication](#authentication)
-- [Widget markup notes](#widget-markup-notes)
+- [Getting started](#getting-started)
+  - [Installation](#installation)
+  - [Build your first widget](#quick-start)
+  - [Choose how to fetch data](#choose-how-to-fetch-data)
+  - [Turn a resource list into a chart](#turn-a-resource-list-into-a-chart)
+  - [Complete widget examples](#examples)
+  - [Authentication](#authentication)
+  - [Widget markup notes](#widget-markup-notes)
 - [API reference](#api-reference)
-  <!-- - [Read-only and write-capable functions](#read-only-and-write-capable-functions) -->
+  - [Read-only and write-capable functions](#read-only-and-write-capable-functions)
   - [Configuration](#configuration)
-  - [Authentication Functions](#authentication-functions)
+  - [Authentication functions](#authentication-functions)
   - [Client](#client)
   - [Errors](#errors)
   - [Query builder](#query-builder)
@@ -29,79 +32,133 @@ In addition, the SDK includes a Charts component that makes visualizing your dat
   - [Context helpers](#context-helpers)
   - [Logging](#logging)
   - [Utilities](#utilities)
-- [Charts add-on](#charts-add-on)
+  - [Charts add-on](#charts-add-on) · [Adapters](#adapters) · [Renderers](#renderers) · [Refreshing charts](#refreshing-charts)
 - [Troubleshooting](#troubleshooting)
 
-## Installation
+## Getting started
 
-**Prerequisite:** the **Allow Scripts in Dashboard Text Widgets** setting must be enabled in your portal's Settings > Security section. Without it, scripts in Text widgets (including this SDK) will not run.
+### Installation
 
-Include the following line in the source view of your LogicMonitor Text widget:
+In your LogicMonitor portal, **Allow Scripts in Dashboard Text Widgets** must be enabled under **Settings > Security**. Add a **Text** widget to a dashboard and open **Code View** (the `< >` button in the editor toolbar). Paste the complete example below into that view, then save the widget. The example already includes the SDK script.
 
-```html
-<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
-```
+### Quick start
 
-The script exposes a global `lm` object used for accessing the SDK's methods that are documented below.
-
-## Quick start
-
-This is a complete, minimal widget. Paste it into a Text widget's 'Code View'. It lists the number of resources that are currently in a normal state.
+This widget counts resources in a normal state using the permissions of your signed-in LogicMonitor session. The API calls these resources *devices*, so the SDK uses names such as `getDevices()`.
 
 ```html
-<!--
-Optional API credentials. If not specified then the widget uses integrated authentication. 
-The dashboard token name (apiBearerToken) within the double hashtags below will be replaced by
-its actual value when LogicMonitor renders the widget.
--->
-<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+<!-- Leave placeholder text so the widget editor keeps the element when you save. -->
+<div id="summary">Loading resources...</div>
 
-<!-- The script replaces this "Loading" text after data has been fetched... -->
-<div id="summary">Loading...</div>
-
-<!-- Load the widget SDK... -->
+<!-- Load the core SDK. It exposes the global lm object. -->
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
-
 <script>
-	// Wait until the widget has finished rendering before touching its elements...
+	// Wait until the widget's HTML is ready to use...
 	lm.context.onReady(async function () {
-		// Give the widget a name for use when debugging...
-		lm.configure({ widgetName: "My Widget" });
-		// Set our LogicMonitor API authentication...
-		lm.auth.fromTokens();
+		// Find the element that will show the result or any error...
+		var summary = document.getElementById("summary");
+		// Give this widget a recognizable prefix in the browser console...
+		lm.configure({ widgetName: "Resource Summary" });
 
-		// Fetch a subset of LogicMonitor devices...
-		var devices = await lm.getDevices({ filter: { hostStatus: "normal" }, fields: "id,displayName" });
-		// Show a summary of the devices...
-		document.getElementById("summary").textContent = devices.length + " resources are normal.";
-		// Log a message to the browser console...
-		lm.info("Loaded " + devices.length + " devices");
+		try {
+			// Fetch matching resources across pages. The count only needs their IDs...
+			var devices = await lm.getDevices({ filter: { hostStatus: "normal" }, fields: "id" });
+			// Show the result in the widget...
+			summary.textContent = devices.length + " resources are normal.";
+		} catch (error) {
+			// Replace the loading message if the request fails...
+			summary.textContent = "Could not load resources: " + error.message;
+			// Send the full error to the browser console for debugging...
+			lm.error(error);
+		}
 	});
 </script>
 ```
 
-#### To use the example:
+Once the widget loads, change the filter from `"normal"` to `"dead"` and update the message to count resources in that state. To see names instead of a count, request `fields: "id,displayName"` and use each returned item's `displayName`. See [Authentication](#authentication) if you need to supply API credentials.
 
-1. Add a new Text widget to a LogicMonitor dashboard.
-2. Give the widget whatever name whatever name you choose, such as "SDK Example".
-3. On the toolbar above the widget's text editor, click the '**Code View**' button (looks like "< >").
-4. Delete any existing HTML from the editor, then paste in the contents of the example script.
-5. Save or preview the widget.
+### Choose how to fetch data
 
-## Examples
+Start with a shortcut when the SDK has one for your resource. Switch to the query builder when you want to assemble conditions in code, or use the client when you already know the REST endpoint.
 
-These are complete example widgets demonstrating use of the SDK that you can paste into a Text widget's 'Source' view to experiment with:
+| If you want to… | Start with… | What comes back |
+| --- | --- | --- |
+| Find resources or alerts with simple filters | [Shortcuts](#shortcuts), such as `lm.getDevices(opts)` | An array of matching items. |
+| Look up one resource by ID | A [by-ID shortcut](#shortcuts), such as `lm.getDevice(id)` | A single item. |
+| Build a query from widget controls | [Query builder](#query-builder), such as `lm.query("devices").addQuery("hostStatus", "normal").getItems()` | With `getItems()`, an array of matching items. |
+| Read a REST endpoint directly | [Client](#client), using `lm.get(path, query)` for one request or `lm.getAll(path, options)` for a paginated list | With `get()`, the API response. With `getAll()`, an object containing `items` and `total`. |
 
-- [examples/device-list-widget.html](examples/device-list-widget.html) is a minimal widget that lists devices with active alerts using the query builder and `lm.getAlerts`.
-- [examples/device-list-widget2.html](examples/device-list-widget2.html) is a more elaborate version of the above **device-list-widget** example. This widget will display a table of devices in alert status (i.e. alert status is something other than "none"), with columns for a colored icon indicating the highest severity for each device, the device name, and its system info. Each device name will be a link to the device's alert details page.
-- [examples/instance-browser-widget.html](examples/instance-browser-widget.html) is a drill-down widget: choose a resource, then a datasource, and it lists that datasource's instances.
-- [examples/graph-widget.html](examples/graph-widget.html) plots an instance graph: choose a resource, datasource, instance and graph, and it draws a time chart of the graph's lines plus a bar chart of each line's average, with the portal's Highcharts (or ECharts as a fallback). Uses the [Charts add-on](#charts-add-on-highcharts-with-echarts-fallback).
-- [examples/chart-data-probe.html](examples/chart-data-probe.html) is a diagnostic widget. It reports what the portal's Highcharts offers (version and series types), draws Highcharts and ECharts test charts inside the widget, and dumps graph, instance and widget data responses.
-- [Dashboard_Header_Widget.html](../src/Dashboard_Header_Widget.html) demonstrates use of the SDK to completely restyle a Text widget into a header that's useful for visually separating sections of a dashboard.
+List shortcuts fetch across pages. Use `fields` to request only the data the widget displays, and `maxItems` when you only need a limited list. In a count like the one above, setting a limit would cap the count too.
 
-A sample LogicMonitor dashboard containing all those examples can be downloaded [here](../Sample%20Dashboards/Widget_SDK_Examples.json). To use it, just download that JSON file to your workstation, then import it to your LogicMonitor portal's Dashboards area.
+### Turn a resource list into a chart
 
-## Authentication
+Try this in a second Text widget. It fetches resource status, counts resources in each state, and draws one bar per state. Loading the add-on after the core SDK makes `lm.charts` available. The renderer selects Highcharts or loads ECharts automatically.
+
+```html
+<!-- Give the chart a height and keep placeholder text until it is drawn. -->
+<div id="statusChart" style="height: 240px;">Loading resources...</div>
+
+<!-- Load the core SDK first, then add the chart adapters and renderers. -->
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
+<script>
+	// Wait for the chart container before fetching or drawing...
+	lm.context.onReady(async function () {
+		// Keep a reference so the widget can show empty results or errors...
+		var container = document.getElementById("statusChart");
+
+		try {
+			// Fetch the status field for every resource the session can see...
+			var devices = await lm.getDevices({ fields: "hostStatus" });
+			// Use one tally per resource status...
+			var counts = Object.create(null);
+			devices.forEach(function (device) {
+				// Group resources without a status under Unknown...
+				var status = device.hostStatus || "Unknown";
+				// Add one resource to this status group...
+				counts[status] = (counts[status] || 0) + 1;
+			});
+
+			// Convert the tallies to items with a label and numeric value...
+			var items = Object.keys(counts).map(function (status) {
+				return { name: status, value: counts[status] };
+			});
+			// Adapt the items to chart categories and sort by count...
+			var categories = lm.charts.toCategories(items);
+			if (!categories.length) {
+				// Show a message when the API returns no resources...
+				container.textContent = "No resources found.";
+				return;
+			}
+
+			// Draw a horizontal bar for each resource status...
+			await lm.charts.barChart(container, categories, { name: "Resources", horizontal: true });
+		} catch (error) {
+			// Show the failure in the widget and log the details...
+			container.textContent = "Could not draw the chart: " + error.message;
+			lm.error(error);
+		}
+	});
+</script>
+```
+
+For time series, fetch a graph with `lm.getGraphData()`, adapt it with `lm.charts.fromGraphData()`, and pass the result to `lm.charts.timeChart()`. The [Adapters](#adapters) reference shows how to use the same response for several chart types. [Refreshing charts](#refreshing-charts) explains how to reuse a chart as fresh data arrives.
+
+### Examples
+
+Paste any of these complete examples into a Text widget's **Code View**:
+
+| Example | What it demonstrates |
+| --- | --- |
+| [Device list](examples/device-list-widget.html) | Find resources with active alerts using the query builder and `lm.getAlerts()`. |
+| [Device list with severity](examples/device-list-widget2.html) | Build a table with severity icons, system information, and links to alert details. |
+| [Instance browser](examples/instance-browser-widget.html) | List DataSources for a resource, then list instances for a DataSource. |
+| [Graph widget](examples/graph-widget.html) | Choose a resource, DataSource, instance, and graph. Render the data several ways and refresh it in place. |
+| [Chart data probe](examples/chart-data-probe.html) | Inspect the portal's Highcharts build and supported series types, compare renderers, and inspect API response shapes. |
+| [Dashboard header](../src/Dashboard_Header_Widget.html) | Restyle a Text widget as a section header using dashboard context helpers. |
+
+You can also download and import the [Widget SDK Examples dashboard](../Sample%20Dashboards/Widget_SDK_Examples.json) from the Dashboards area of your portal.
+
+### Authentication
 
 The SDK supports multiple forms of LogicMonitor's API authentication to allow for different scenarios. These are chosen in the following order:
 
@@ -122,11 +179,22 @@ Example:
 </script>
 ```
 
-## Widget markup notes
+### Widget markup notes
 
 - **Wait for the widget with `lm.context.onReady`.** In testing, a LogicMonitor Text widget can run its scripts before the widget's own elements exist, so a script that looks up elements immediately may find nothing. Run your code inside `lm.context.onReady(function () { ... })`, which waits until the document has loaded.
 - **Do not leave elements empty.** LogicMonitor's widget editor strips empty elements, such as an empty `<ul></ul>` or `<div></div>`, when the widget is saved, and `document.getElementById` then returns `null`. Give placeholder containers some content (for example `<div id="list">Loading...</div>` or `&nbsp;`) and have the script replace it.
 - **Style the right document.** Your widget runs inside an iframe. Use `lm.context.injectStyle` for content the widget renders and `lm.context.injectParentStyle` for the widget card on the dashboard. See [Troubleshooting](#troubleshooting).
+
+## API reference
+
+Conventions used below:
+
+- Functions marked **async** return a promise; use `await` or `.then()`.
+- API failures throw an [`LMError`](#errors). Aborting with an `AbortSignal` throws a standard `AbortError` instead.
+- "Epoch seconds" are Unix timestamps in seconds, which is what LogicMonitor's API uses.
+- Examples assume they run inside an `async` function (such as the one passed to `lm.context.onReady`), and some reuse variables from earlier examples in the same section (for example `dds`, `instance` and `now`).
+- LogicMonitor's interface calls devices "resources", but the API and the SDK's function and field names still say "device" (`lm.getDevices`, `displayName`). This guide says "resource" in prose and "device" in names.
+- Functions marked **Read only** send only `GET` requests (or no request at all) and never create, change or delete anything in your LogicMonitor portal. See [Read-only and write-capable functions](#read-only-and-write-capable-functions).
 
 ### Read-only and write-capable functions
 
@@ -146,31 +214,19 @@ Everything else is read only as far as your portal is concerned:
 
 > [!TIP]
 > To be certain a widget can never change portal data, use an API token whose role only has view permissions, and avoid calling `lm.client.request` with a non-`GET` verb.
-<br/>
 
-# API reference
-
-Conventions used below:
-
-- Functions marked **async** return a promise; use `await` or `.then()`.
-- API failures throw an [`LMError`](#errors). Aborting with an `AbortSignal` throws a standard `AbortError` instead.
-- "Epoch seconds" are Unix timestamps in seconds, which is what LogicMonitor's API uses.
-- Examples assume they run inside an `async` function (such as the one passed to `lm.context.onReady`), and some reuse variables from earlier examples in the same section (for example `dds`, `instance` and `now`).
-- LogicMonitor's interface calls devices "resources", but the API and the SDK's function and field names still say "device" (`lm.getDevices`, `displayName`). This guide says "resource" in prose and "device" in names.
-- Functions marked **Read only** send only `GET` requests (or no request at all) and never create, change or delete anything in your LogicMonitor portal. See [Read-only and write-capable functions](#read-only-and-write-capable-functions).
-
-## Configuration
+### Configuration
 
 _Settings that control how the SDK authenticates, connects to the API, retries failed requests and logs. Every setting has a default, so most widgets only need `lm.configure()` to supply credentials or a widget name._
 
-### Properties
+#### Properties
 
 | Property | Description |
 | --- | --- |
 | `lm.version` | Returns the SDK version string, for example `"1.0.0"`. |
 | `lm.LMError` | The error class thrown by the SDK. See [Errors](#errors). |
 
-### Configuration Functions
+#### Configuration Functions
 <details>
 <summary><strong><code>lm.configure(options)</code></strong></summary>
 
@@ -191,7 +247,7 @@ Updates the SDK configuration and returns `lm`, so calls can be chained. Unknown
 | `window` | the real window | Replacement window object, mainly for tests of the `lm.context` helpers. |
 
 ```js
-// Name this widget in logs, enable debug messages, and allow up to four retries.
+// Name this widget in logs, enable debug messages, and allow up to four retries...
 lm.configure({ widgetName: "Capacity Widget", logLevel: "debug", retry: { max: 4 } });
 ```
 
@@ -203,15 +259,15 @@ lm.configure({ widgetName: "Capacity Widget", logLevel: "debug", retry: { max: 4
 Creates a new, independent SDK instance with its own configuration, token cache, logger and queues. Use it when one page needs to talk to the API with different credentials, or when you want logging settings that do not affect other scripts. The global `lm` is itself a default instance.
 
 ```js
-// Create a separate SDK instance with its own credentials and log name.
+// Create a separate SDK instance with its own credentials and log name...
 var other = lm.create({ bearerToken: "...", widgetName: "Other" });
-// Fetch at most ten alerts using that instance.
+// Fetch at most ten alerts using that instance...
 var alerts = await other.getAlerts({ maxItems: 10 });
 ```
 
 </details>
 
-## Authentication Functions
+### Authentication functions
 
 _Functions for supplying credentials and checking which authentication method is in use. See [Authentication](#authentication) above for how the methods are chosen._
 
@@ -244,9 +300,9 @@ Reads credentials from hidden widget token elements, applies them with `lm.confi
 Returns the CSRF token used by session auth. The token is cached (see `csrfTtlMs`), and concurrent callers share one request. Pass `true` to bypass the cache. You rarely need this directly because `lm.client.request` calls it for you and refreshes once automatically on a 401 or 403.
 
 ```js
-// Get the CSRF token, using the cached token when available.
+// Get the CSRF token, using the cached token when available...
 var token = await lm.auth.getCsrfToken();
-// Bypass the cache to fetch a fresh token.
+// Bypass the cache to fetch a fresh token...
 var fresh = await lm.auth.getCsrfToken(true);
 ```
 
@@ -258,7 +314,7 @@ var fresh = await lm.auth.getCsrfToken(true);
 Returns the active auth mode: `'bearer'`, `'lmv1'` or `'session'`.
 
 ```js
-// Configure the access ID and key used to sign LMv1 requests.
+// Configure the access ID and key used to sign LMv1 requests...
 lm.configure({ accessId: "id", accessKey: "key" });
 lm.auth.mode();   // "lmv1"
 ```
@@ -271,16 +327,16 @@ lm.auth.mode();   // "lmv1"
 Returns an LMv1 `Authorization` header value. The signature is the base64 encoding of the hex-encoded HMAC-SHA256 of `verb + epoch + body + resourcePath`. The body is included only for `POST`, `PUT` and `PATCH`. `resourcePath` is the path without the base and query string (for example `/device/devices`). `epoch` is in milliseconds and defaults to now.
 
 ```js
-// Configure the credentials used to sign the request.
+// Configure the credentials used to sign the request...
 lm.configure({ accessId: "id", accessKey: "key" });
-// Sign a GET request for this API path to build the authorization header.
+// Sign a GET request for this API path to build the authorization header...
 var header = await lm.auth.signLMv1("GET", "/device/devices");
 // "LMv1 id:<signature>:<epoch>"
 ```
 
 </details>
 
-## Client
+### Client
 
 _`lm.client.request` is the low-level function that every other call to the LogicMonitor API goes through. It adds authentication, retries rate-limited and temporarily failing requests, and returns the parsed JSON._
 
@@ -313,14 +369,14 @@ Retries and failures:
 - Any other failure throws an [`LMError`](#errors).
 
 ```js
-// Fetch device 42 and request only its ID and display name.
+// Fetch device 42 and request only its ID and display name...
 var device = await lm.client.request({ path: "/device/devices/42", query: { fields: "id,displayName" } });
 
-// Update the same device with a PATCH request.
+// Update the same device with a PATCH request...
 await lm.client.request({
 	path: "/device/devices/42",
 	verb: "PATCH",
-	// Send the new description as the request body.
+	// Send the new description as the request body...
 	body: { description: "Updated from a widget" }
 });
 ```
@@ -333,7 +389,7 @@ await lm.client.request({
 Shorthand for a single `GET`. `opts` may contain `version`, `signal` and `retry`.
 
 ```js
-// Fetch one page with up to five devices and two fields per item.
+// Fetch one page with up to five devices and two fields per item...
 var response = await lm.get("/device/devices", { size: 5, fields: "id,displayName" });
 // response.items, response.total
 ```
@@ -360,20 +416,20 @@ Fetches every page of a list endpoint and returns `{ items, total }`. It starts 
 | `params` | Extra query parameters to send on every page. |
 
 ```js
-// Fetch all pages of devices whose host status is normal.
+// Fetch all pages of devices whose host status is normal...
 var result = await lm.getAll("/device/devices", {
 	filter: 'hostStatus:"normal"',
 	fields: "id,displayName",
-	// Log progress after each page.
+	// Log progress after each page...
 	onProgress: function (loaded, total) { lm.debug("Loaded " + loaded + " of " + total); }
 });
-// Report the number of items fetched and the API's total.
+// Report the number of items fetched and the API's total...
 lm.info(result.items.length + " of " + result.total + " devices");
 ```
 
 </details>
 
-## Errors
+### Errors
 
 #### `lm.LMError`
 
@@ -400,7 +456,7 @@ try {
 }
 ```
 
-## Query builder
+### Query builder
 
 `lm.query(resource)` returns a chainable query builder for list endpoints. The last method in the chain (`getItems()`, `first()` and so on) is the one that runs the query and sends the request.
 
@@ -499,13 +555,13 @@ Adds a condition that is ANDed with the others. With two arguments the operator 
 LogicMonitor's own operators (`:`, `!:`, `>:`, `<:`) are accepted too. An unsupported operator throws an `LMError`.
 
 ```js
-// Combine the filters below with AND.
+// Combine the filters below with AND...
 lm.query("devices")
 	// Keep devices with a normal host status...
 	.addQuery("hostStatus", "normal")
 	// Keep devices of type ID 1 or above...
 	.addQuery("deviceType", ">=", 1)
-	// Keep display names containing prod.
+	// Keep display names containing prod...
 	.addQuery("displayName", "~", "prod");
 // filter: hostStatus:"normal",id>:100,displayName~"prod"
 ```
@@ -700,7 +756,7 @@ controller.abort();    // pending rejects with an AbortError
 
 </details>
 
-## Shortcuts
+### Shortcuts
 
 Shortcuts are thin wrappers over the query builder for common requests. **All shortcuts are read only** (they send only `GET` requests), as is the whole query builder.
 
@@ -734,13 +790,13 @@ Shortcuts are thin wrappers over the query builder for common requests. **All sh
 // Object of field/value matches...
 var normal = await lm.getDevices({ filter: { hostStatus: "normal" }, fields: "id,displayName" });
 
-// Array of [field, operator, value]
+// Array of [field, operator, value]...
 // Select uncleared alerts at severity 3 or higher...
 var recent = await lm.getAlerts({
-	// Sort by start time, newest first...
 	filter: [["cleared", "=", false], ["severity", ">=", 3]],
-	// Cap the result at 100 alerts...
+	// Sort by start time, newest first...
 	sort: "-startEpoch",
+	// Cap the result at 100 alerts...
 	maxItems: 100
 });
 
@@ -931,7 +987,7 @@ var data = await lm.getWidgetData(1234);
 
 </details>
 
-## Context helpers
+### Context helpers
 
 Useful helpers for capturing information about a widget itself and the dashboard it's running in.
 
@@ -1322,7 +1378,7 @@ if (title) title.style.fontSize = "xx-large";
 
 </details>
 
-## Logging
+### Logging
 
 
 Messages go to the browser console with a `[widgetName]` prefix, any custom destinations you register (called "transports"), and optionally LM Logs (see [LM Logs forwarding](#lm-logs-forwarding) below). Entries are redacted before they go anywhere: bearer tokens and LMv1 headers in messages are replaced, and metadata keys such as `token`, `secret`, `password`, `authorization`, `accessKey` and `apiKey` are masked.
@@ -1342,17 +1398,17 @@ Messages go to the browser console with a `[widgetName]` prefix, any custom dest
 Write a message at that level. `message` can be a string, an `Error` or any object (non-strings are converted to text). `meta` is optional structured data shown next to the message in the console and sent with LM Logs entries. Messages below the current level are ignored.
 
 ```js
-// Log the full API response at debug level.
+// Log the full API response at debug level...
 lm.debug("Raw response", response);
-// Log a count of the loaded devices.
+// Log a count of the loaded devices...
 lm.info("Loaded " + devices.length + " devices");
-// Warn about the missing location and include the device ID.
+// Warn about the missing location and include the device ID...
 lm.warn("Device has no location property", { deviceId: 42 });
 try {
-	// Try to load device 1.
+	// Try to load device 1...
 	await lm.getDevice(1);
 } catch (e) {
-	// Log the error with context about the operation that failed.
+	// Log the error with context about the operation that failed...
 	lm.error(e, { step: "load device" });
 }
 ```
@@ -1365,12 +1421,12 @@ try {
 Registers a custom destination. `fn` receives each entry that passes the level filter: `{ level, msg, timestamp, widget, meta }`. Exceptions thrown by a transport (a custom log destination) are ignored so they can never break the widget. Returns a function that removes the transport.
 
 ```js
-// Register a handler for log entries and keep its removal function.
+// Register a handler for log entries and keep its removal function...
 var remove = lm.logger.addTransport(function (entry) {
-	// Show only error entries in the widget banner.
+	// Show only error entries in the widget banner...
 	if (entry.level === "error") errorBanner.textContent = entry.msg;
 });
-// Unregister the handler when it is no longer needed.
+// Unregister the handler when it is no longer needed...
 // remove();
 ```
 
@@ -1382,9 +1438,9 @@ var remove = lm.logger.addTransport(function (entry) {
 `setLevel` sets the minimum level written: `'debug'`, `'info'`, `'warn'`, `'error'` or `'silent'`. It returns `lm`, and throws an `LMError` for an unknown level. `getLevel` returns the current level name. The default is `'info'`.
 
 ```js
-// Enable debug logging.
+// Enable debug logging...
 lm.setLevel("debug");
-// Read back the active log level.
+// Read back the active log level...
 lm.getLevel();   // "debug"
 ```
 
@@ -1474,7 +1530,7 @@ var refresh = lm.debounce(loadDevices, 500);
 // Restart the wait each time the user types...
 searchBox.addEventListener("input", refresh);
 
-// Later, for example when the widget is removed, drop any call that is still waiting:
+// Later, for example when the widget is removed, drop any call that is still waiting...
 refresh.cancel();
 ```
 
@@ -1538,14 +1594,14 @@ lm.nil(0);                // false
 Returns a promise that resolves after `ms` milliseconds. If an optional `AbortSignal` aborts first, the promise rejects with an `AbortError`. Use it for polling loops and manual backoff.
 
 ```js
-// Wait two seconds before continuing.
+// Wait two seconds before continuing...
 await lm.sleep(2000);
 await lm.sleep(10000, controller.signal);   // rejects if controller.abort() is called
 ```
 
 </details>
 
-## Charts add-on
+### Charts add-on
 
 `lm-charts.js` is an optional add-on that plots SDK data. By default it draws with the portal's built-in charting engine [Highcharts](https://www.highcharts.com), but makes [Apache ECharts](https://echarts.apache.org) available as well depending on your preference. It adds `lm.charts` to the global `lm` and to every instance made with `lm.create()`. Load it after the SDK:
 
@@ -1578,7 +1634,7 @@ The add-on works in three steps:
 > [!NOTE]
 > **Read only:** the add-on sends no API requests of its own. At most it loads the ECharts script, and it draws charts.
 
-### Engines and licenses
+#### Engines and licenses
 
 - **Highcharts (primary):** LogicMonitor's dashboard page already loads a licensed copy of Highcharts as `_Highcharts` (a Highmaps build, which includes the core Highcharts chart API). The SDK uses whatever version and series types the portal's build has.
 - **ECharts (fallback):** when Highcharts can't be reached (the widget isn't on a dashboard, or the page is a local test), or the portal's build lacks a series type a chart needs (for example `area` for filled graph lines, `networkgraph` or for network diagrams), the add-on loads ECharts for that chart instead. ECharts is free and open source under the Apache-2.0 license. The add-on loads a fixed build (`lm.charts.PINNED_ECHARTS_URL`, currently ECharts 6.1.0 from jsDelivr), never `latest`, and only when a chart needs it. You can also specify to use ECharts for any visualization if you prefer it over Highcharts.
@@ -1587,7 +1643,7 @@ Every handle says which engine drew it (`handle.engine`). [examples/chart-data-p
 
 Give each chart container a height (for example `style="height: 300px;"`, or a percentage height). Both engines size the chart to its container.
 
-### Engine selection and loading
+#### Engine selection and loading
 
 Once `lm-sdk.js` and `lm-charts.js` are loaded, you can call a chart renderer such as `lm.charts.timeChart()` directly. The renderer finds Highcharts and checks that it supports the chart. In the default `auto` mode, it loads ECharts on demand if Highcharts is unavailable or lacks a required series type. No separate engine setup call is required.
 
@@ -1670,7 +1726,7 @@ document.getElementById("swatch").style.background = colors[0];
 
 </details>
 
-### Adapters
+#### Adapters
 
 Adapters easily turn LogicMonitor API responses or your own records into the data structures that chart renderers accept The same adapted data works with Highcharts and ECharts, so you can prepare it once and reuse it across charts.
 
@@ -1687,19 +1743,19 @@ The examples below show a few ways to use each adapter. Choose a chart based on 
 For example, one response from `lm.getGraphData()` can feed a history chart, a comparison of peak values, and a speedometer for the latest value of the first series:
 
 ```js
-// Normalize the graph response once for all three charts.
+// Normalize the graph response once for all three charts...
 var series = lm.charts.fromGraphData(graph);
-// Plot the series over time.
+// Plot the series over time...
 await lm.charts.timeChart("history", series);
-// Compare each series' maximum on a bar chart.
+// Compare each series' maximum on a bar chart...
 await lm.charts.barChart("peaks", lm.charts.toCategories(series, "max"), { unit: series.unit });
-// Select the first series for the speedometer.
+// Select the first series for the speedometer...
 var first = series.series[0];
-// Draw only when the series has a numeric latest value.
+// Draw only when the series has a numeric latest value...
 if (first && first.last !== null) {
-	// Use a scale appropriate to the metric. This example uses a link rated at 100 Mbps.
+	// Use a scale appropriate to the metric. This example uses a link rated at 100 Mbps...
 	await lm.charts.gaugeChart("latest", { value: first.last, name: first.name, min: 0, max: 100000000 }, {
-		// Use the graph's unit in the speedometer labels.
+		// Use the graph's unit in the speedometer labels...
 		unit: series.unit
 	});
 }
@@ -1709,18 +1765,18 @@ if (first && first.last !== null) {
 
 ```js
 {
-	// Identify this object as normalized time series.
+	// Identify this object as normalized time series...
 	kind: "series",
-	// Carry the graph title into the adapted data.
+	// Carry the graph title into the adapted data...
 	title: "Throughput",
-	// Record the unit used to label values.
+	// Record the unit used to label values...
 	unit: "bps",
-	// Describe each series and include its summary statistics.
+	// Describe each series and include its summary statistics...
 	series: [{ id: "InBps", name: "Inbound", color: "#2196F3", type: "area", unit: "bps", min: 50, max: 100, avg: 75, last: 100 }],
 	values: [[1700000000000, 50], [1700000060000, 100]],   // [time in ms, value of each series...]
-	// Record the start of the time range in milliseconds.
+	// Record the start of the time range in milliseconds...
 	from: 1700000000000,
-	// Record the end of the time range in milliseconds.
+	// Record the end of the time range in milliseconds...
 	to: 1700000060000
 }
 ```
@@ -1813,7 +1869,7 @@ await lm.charts.pieChart("chart", slices);
 
 </details>
 
-### Value formatting
+#### Value formatting
 
 <details>
 <summary><strong><code>lm.charts.formatValue(value, unit, decimals)</code></strong></summary>
@@ -1829,7 +1885,7 @@ lm.charts.formatValue(15129834.2, "", 1);      // "15.1M"
 
 </details>
 
-### Renderers
+#### Renderers
 
 Every renderer takes `(container, data, opts)`, where `container` is an element or element id, and resolves to a handle:
 
@@ -1863,7 +1919,7 @@ The Highcharts exporting menu (full screen, print, download) is off, because on 
 
 Charts that are still drawn when the widget's page unloads (for example when the dashboard reloads the widget) are destroyed automatically. With Highcharts, that removes them from the dashboard page's Highcharts.
 
-#### Refreshing charts
+##### Refreshing charts
 
 The dashboard's refresh interval doesn't redraw Text widgets, so a chart keeps its first data until the widget reloads. To keep it current, give the handle a function that loads fresh data:
 
@@ -1975,7 +2031,7 @@ gauge.update({ value: 81.2, name: "CPU Busy" });
 
 </details>
 
-### Config and option builders
+#### Config and option builders
 
 These take the same `(data, opts)` arguments as the renderers and return what a renderer would draw, so you can adjust it and draw the chart yourself:
 
