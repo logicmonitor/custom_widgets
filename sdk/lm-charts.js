@@ -838,6 +838,9 @@
 			yAxis: {
 				min: g.min,
 				max: g.max,
+				// The bands use these exact bounds, so tick rounding would leave part of the arc uncovered.
+				startOnTick: false,
+				endOnTick: false,
 				tickPixelInterval: 50,
 				tickPosition: 'inside',
 				tickColor: '#FFFFFF',
