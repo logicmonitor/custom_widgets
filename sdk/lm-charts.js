@@ -138,9 +138,10 @@
 	 *
 	 * @param {*} value - Number.
 	 * @param {string} [unit] - Unit, such as "bps" or "%".
+	 * @param {number} [decimals] - Most decimals to show (default 2, or 1 from 100 up).
 	 * @returns {string} Formatted value, or "-" for missing values.
 	 */
-	function formatValue(value, unit) {
+	function formatValue(value, unit, decimals) {
 		var n = toNumber(value);
 		if (n === null) return '-';
 		var i = 0;
@@ -148,7 +149,10 @@
 			n /= 1000;
 			i++;
 		}
-		var text = n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) >= 100 ? 1 : 2 });
+		var most = Math.abs(n) >= 100 ? 1 : 2;
+		var limit = toNumber(decimals);
+		if (limit !== null) most = Math.min(most, Math.max(0, Math.floor(limit)));
+		var text = n.toLocaleString(undefined, { maximumFractionDigits: most });
 		var suffix = SI_PREFIXES[i] + (unit || '');
 		return text + (unit && unit !== '%' ? ' ' : '') + suffix;
 	}
@@ -388,6 +392,14 @@
 		};
 	}
 
+	// Width a gauge's labels may use before long names are cut off with an ellipsis: the chart's width (opts.width, or
+	// opts.containerWidth(), which the renderers set) less a margin. 0 when unknown, which leaves names whole...
+	function gaugeLabelWidth(o) {
+		var width = toNumber(o.width);
+		if (width === null && typeof o.containerWidth === 'function') width = toNumber(o.containerWidth());
+		return width && width > 40 ? Math.floor(width - 16) : 0;
+	}
+
 	// ------------------------------------------------------------
 	// ECharts option builders (pure)...
 
@@ -563,13 +575,15 @@
 	 *
 	 * @param {number|object} gauge - A value, or { value, name, min, max }.
 	 * @param {object} [opts] - min (default 0), max (default 100), name, unit (for the value and scale labels), bands
-	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none).
+	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none), width (chart width in
+	 *   pixels; longer names are cut off with an ellipsis, and gaugeChart passes the container's width).
 	 * @returns {object} ECharts option.
 	 */
 	function gaugeChartOption(gauge, opts) {
 		var o = opts || {};
 		var g = normalizeGauge(gauge, o);
 		var span = g.max - g.min;
+		var width = gaugeLabelWidth(o);
 		// ECharts colors the scale with stops ([end fraction, color]); gaps between bands show the track...
 		var stops = [];
 		var pos = g.min;
@@ -595,10 +609,10 @@
 				axisLine: { lineStyle: { width: 18, color: stops } },
 				axisTick: { distance: -18, length: 6, lineStyle: { color: '#fff', width: 1 } },
 				splitLine: { distance: -18, length: 18, lineStyle: { color: '#fff', width: 2 } },
-				axisLabel: { distance: 24, fontSize: 11, formatter: function (v) { return formatValue(v); } },
+				axisLabel: { distance: 24, fontSize: 11, formatter: function (v) { return formatValue(v, '', 1); } },
 				pointer: { length: '60%', width: 6, itemStyle: { color: GAUGE_NEEDLE_COLOR } },
 				anchor: { show: true, size: 12, itemStyle: { color: GAUGE_NEEDLE_COLOR } },
-				title: { offsetCenter: [0, '42%'], fontSize: 12 },
+				title: width ? { offsetCenter: [0, '42%'], fontSize: 12, width: width, overflow: 'truncate' } : { offsetCenter: [0, '42%'], fontSize: 12 },
 				detail: { offsetCenter: [0, '22%'], fontSize: 18, fontWeight: 'bold', formatter: function () { return formatValue(g.value, o.unit); } },
 				data: [{ value: g.needle, name: g.name }]
 			}]
@@ -764,13 +778,16 @@
 	 *
 	 * @param {number|object} gauge - A value, or { value, name, min, max }.
 	 * @param {object} [opts] - min (default 0), max (default 100), name, unit (for the value and scale labels), bands
-	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none).
+	 *   ([{ from, to, color }]; default green, yellow and red at 60% and 80%; false for none), width (chart width in
+	 *   pixels; longer names are cut off with an ellipsis, and gaugeChart passes the container's width).
 	 * @returns {object} Highcharts config.
 	 */
 	function gaugeChartConfig(gauge, opts) {
 		var o = opts || {};
 		var g = normalizeGauge(gauge, o);
 		var text = formatValue(g.value, o.unit);
+		var width = gaugeLabelWidth(o);
+		var labelStyle = width ? { width: width + 'px', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } : {};
 		var plotBands = [{ from: g.min, to: g.max, color: GAUGE_TRACK_COLOR, thickness: 18 }].concat(g.bands.map(function (b) {
 			return { from: b.from, to: b.to, color: b.color, thickness: 18 };
 		}));
@@ -789,7 +806,7 @@
 				minorTicks: false,
 				minorTickInterval: null,
 				lineWidth: 0,
-				labels: { distance: -32, formatter: function () { return formatValue(this.value); } },
+				labels: { distance: -32, formatter: function () { return formatValue(this.value, '', 1); } },
 				plotBands: plotBands
 			},
 			series: [{
@@ -799,8 +816,12 @@
 				data: [g.needle],
 				wrap: false,
 				dataLabels: {
+					// Without allowOverlap, Highcharts 13 hides (opacity 0) a label as wide as the chart, such as a long
+					// LogicMonitor datapoint description...
+					allowOverlap: true,
 					borderWidth: 0,
 					y: 12,
+					style: labelStyle,
 					formatter: function () {
 						var name = g.name ? '<br/><span style="font-size:12px;font-weight:normal">' + g.name + '</span>' : '';
 						return '<span style="font-size:18px">' + text + '</span>' + name;
@@ -1271,7 +1292,11 @@
 		async function render(kind, container, data, opts) {
 			var o = opts || {};
 			var el = resolveContainer(container);
-			o = Object.assign({}, o, { colors: o.colors ? o.colors.map(normalizeColor).filter(Boolean) : charts.palette() });
+			o = Object.assign({}, o, {
+				colors: o.colors ? o.colors.map(normalizeColor).filter(Boolean) : charts.palette(),
+				// Read when the config is built (on draw and on each update), so it follows the container's size...
+				containerWidth: function () { return el.clientWidth || 0; }
+			});
 			var mode = checkEngine(o.engine || cfg.engine || 'auto');
 			if (mode !== 'echarts') {
 				var H = charts.highcharts();

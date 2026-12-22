@@ -1623,14 +1623,15 @@ await lm.charts.pieChart("chart", slices);
 </details>
 
 <details>
-<summary><strong><code>lm.charts.formatValue(value, unit)</code></strong></summary>
+<summary><strong><code>lm.charts.formatValue(value, unit, decimals)</code></strong></summary>
 
-Formats a number the way chart tooltips show it: SI prefixes from 1000 up, at most 2 decimals (1 from 100 up), and the unit, if any. Missing values ("No Data", NaN, empty) become "-".
+Formats a number the way chart tooltips show it: SI prefixes from 1000 up, at most 2 decimals (1 from 100 up), and the unit, if any. `decimals` lowers that limit (gauge scale labels use 1). Missing values ("No Data", NaN, empty) become "-".
 
 ```js
 lm.charts.formatValue(18153745.2064, "bps");   // "18.15 Mbps"
 lm.charts.formatValue(46089638.4);             // "46.09M"
 lm.charts.formatValue(45.678, "%");            // "45.68%"
+lm.charts.formatValue(15129834.2, "", 1);      // "15.1M"
 ```
 
 </details>
@@ -1753,7 +1754,7 @@ Draws a speedometer: a half circle with colored bands, a needle, and the value a
 - **Scale:** from the gauge object's `min` and `max`, then the `min` and `max` options, then 0 to 100. The needle stops at the ends of the scale, while the label shows the actual value. A missing value shows "-" with the needle at the minimum.
 - **Bands:** the `bands` option, `[{ from, to, color }]`. By default the scale is green to 60%, yellow to 80% and red to the end. `bands: false` draws none. Parts of the scale without a band are gray.
 
-Extra options: `unit` (for the value and tooltip, such as `"%"`) and `name` (used when the gauge object has none).
+Extra options: `unit` (for the value and tooltip, such as `"%"`) and `name` (used when the gauge object has none). A name wider than the chart is cut off with an ellipsis (the tooltip shows it whole); the renderer measures the container each time the gauge is drawn or updated.
 
 ```js
 var gauge = await lm.charts.gaugeChart("chart", { value: 72.4, name: "CPU Busy" }, {

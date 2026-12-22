@@ -169,6 +169,10 @@ test('formatValue uses SI prefixes, limits decimals and adds the unit', () => {
 	assert.strictEqual(charts.formatValue(-2500, 'bps'), '-2.5 kbps');
 	assert.strictEqual(charts.formatValue(45.678, '%'), '45.68%');
 	assert.strictEqual(charts.formatValue('12'), '12');
+	// The optional decimals argument lowers the limit, but never raises it...
+	assert.strictEqual(charts.formatValue(15129834.2, '', 1), '15.1M');
+	assert.strictEqual(charts.formatValue(33712.9, 'bps', 0), '34 kbps');
+	assert.strictEqual(charts.formatValue(0.12345, '', 5), '0.12');
 	assert.strictEqual(charts.formatValue(null, 'bps'), '-');
 	assert.strictEqual(charts.formatValue('No Data'), '-');
 });
@@ -504,10 +508,21 @@ test('gauge builders keep the needle on the scale, label the actual value and co
 	assert.deepStrictEqual(cfg.series[0].data, [0]);
 	assert.strictEqual(cfg.series[0].type, 'gauge');
 	assert.match(cfg.series[0].dataLabels.formatter(), /-5%.*CPU/);
+	assert.strictEqual(cfg.series[0].dataLabels.allowOverlap, true);
+	assert.deepStrictEqual(cfg.series[0].dataLabels.style, {}, 'no width, so names are left whole');
+
+	// Long names are cut off to the chart's width: opts.width first, else the renderer's containerWidth()...
+	assert.deepStrictEqual(charts.gaugeChartConfig(1, { width: 200, containerWidth: () => 999 }).series[0].dataLabels.style, { width: '184px', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+	const fitted = charts.gaugeChartOption(1, { containerWidth: () => 260 }).series[0].title;
+	assert.deepStrictEqual([fitted.width, fitted.overflow], [244, 'truncate']);
+	assert.strictEqual(charts.gaugeChartOption(1).series[0].title.width, undefined);
 	assert.deepStrictEqual(cfg.yAxis.plotBands.map((b) => [b.from, b.to, b.color]), [
 		[0, 100, '#E0E0E0'], [0, 60, '#55BF3B'], [60, 80, '#DDDF0D'], [80, 100, '#DF5353']
 	]);
 	assert.strictEqual(cfg.yAxis.labels.formatter.call({ value: 2500 }), '2.5k');
+	// Scale labels show at most one decimal...
+	assert.strictEqual(cfg.yAxis.labels.formatter.call({ value: 15129834.2 }), '15.1M');
+	assert.strictEqual(opt.series[0].axisLabel.formatter(15129834.2), '15.1M');
 	assert.strictEqual(cfg.exporting.enabled, false);
 });
 
@@ -528,6 +543,9 @@ test('gaugeChart falls back to ECharts without the Highcharts gauge series type,
 	const hc = await lm.charts.gaugeChart('a', 42, { autoResize: false });
 	assert.strictEqual(hc.engine, 'highcharts');
 	assert.deepStrictEqual(hc.chart.config.series[0].data, [42]);
+	elements.a.clientWidth = 300;
+	hc.update(43);
+	assert.strictEqual(hc.chart.updates[0].cfg.series[0].dataLabels.style.width, '284px', 'the container width is read on update');
 });
 
 test('highcharts() checks the parent window first, for _Highcharts, _HighCharts and Highcharts', () => {
