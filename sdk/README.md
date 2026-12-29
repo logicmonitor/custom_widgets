@@ -154,7 +154,8 @@ Paste any of these complete examples into a Text widget's **Code View**:
 | [Device list](examples/device-list-widget.html) | Find resources with active alerts using the query builder and `lm.getAlerts()`. |
 | [Device list with severity](examples/device-list-widget2.html) | Build a table with severity icons, system information, and links to alert details. |
 | [Instance browser](examples/instance-browser-widget.html) | List DataSources for a resource, then list instances for a DataSource. |
-| [Graph widgets](examples/graph-widget.html) | Choose a resource, DataSource, instance, and graph. Render the data several ways and refresh it in place. |
+| [Simple graph widget](examples/simple-graph-widget.html) | Choose a resource, DataSource, instance, and graph, then display it as a single time chart. |
+| [Graph widgets](examples/graph-widget.html) | Expands upon the Simple Graph Widget example to render the data several ways and auto-refresh the charts every minute. |
 | [Dashboard header](../src/Dashboard_Header_Widget.html) | Restyle a Text widget as a section header using dashboard context helpers. |
 
 You can also download and import the [Widget SDK Examples dashboard](../Sample%20Dashboards/Widget_SDK_Examples.json) from the Dashboards area of your portal.

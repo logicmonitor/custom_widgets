@@ -1,0 +1,213 @@
+<!--
+	Example LogicMonitor Text widget that draws one time chart from an instance graph.
+	Choose a resource, datasource, instance, graph, time range and chart engine.
+
+	SDK commands this script helps demonstrate:
+	- handle.destroy()
+	- lm.auth.fromTokens()
+	- lm.charts.fromGraphData()
+	- lm.charts.highcharts()
+	- lm.charts.timeChart()
+	- lm.configure()
+	- lm.context.onReady()
+	- lm.error()
+	- lm.getAll()
+	- lm.getDeviceDataSources()
+	- lm.getDeviceInstances()
+	- lm.getDevices()
+	- lm.getGraphData()
+-->
+<div id="apiBearerTokenToken" style="display:none">##apiBearerToken##</div>
+<div id="apiIDToken" style="display:none">##apiID##</div>
+<div id="apiKeyToken" style="display:none">##apiKey##</div>
+
+<div style="margin-bottom: 8px;">
+	<select id="resourceSelect"><option value="">Loading resources...</option></select>
+	<select id="datasourceSelect" disabled><option value="">Choose a datasource...</option></select>
+	<select id="instanceSelect" disabled><option value="">Choose an instance...</option></select>
+	<select id="graphSelect" disabled><option value="">Choose a graph...</option></select>
+	<select id="rangeSelect">
+		<option value="3600">1 hour</option>
+		<option value="14400">4 hours</option>
+		<option value="86400" selected>24 hours</option>
+		<option value="604800">7 days</option>
+	</select>
+	<select id="engineSelect" title="Chart engine">
+		<option value="auto" selected>Auto engine</option>
+		<option value="highcharts">Highcharts</option>
+		<option value="echarts">ECharts</option>
+	</select>
+</div>
+<div id="status" role="status">Loading resources...</div>
+<div id="charts">&nbsp;</div>
+
+<!-- Load the SDK first, then the charts add-on, which adds lm.charts... -->
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-sdk.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
+
+<script>
+	// Wait for the widget HTML, then use dashboard tokens or the signed-in session...
+	lm.context.onReady(async function () {
+		// Give console messages a recognizable widget name...
+		lm.configure({ widgetName: "Simple Graph Example" });
+		// Read credentials from the hidden token elements when supplied. Otherwise use the signed-in session...
+		lm.auth.fromTokens();
+
+		// Keep references to the form controls and the elements that display results...
+		var resource = document.getElementById("resourceSelect");
+		var datasource = document.getElementById("datasourceSelect");
+		var instance = document.getElementById("instanceSelect");
+		var graph = document.getElementById("graphSelect");
+		var range = document.getElementById("rangeSelect");
+		var engine = document.getElementById("engineSelect");
+		var status = document.getElementById("status");
+		var charts = document.getElementById("charts");
+		// Keep the chart handle so it can be destroyed before drawing a replacement...
+		var chart = null;
+		// Increment this counter whenever a selection starts new work. Older responses can then be ignored...
+		var request = 0;
+
+		// Auto can fall back to ECharts. Disable the explicit Highcharts choice if unavailable...
+		if (!lm.charts.highcharts()) {
+			var highcharts = engine.querySelector('option[value="highcharts"]');
+			highcharts.disabled = true;
+			highcharts.textContent = "Highcharts (not available)";
+		}
+
+		// Replace the menu options and leave an empty menu disabled...
+		function fill(select, prompt, items, label) {
+			select.replaceChildren(new Option(prompt, ""));
+			items.forEach(function (item) {
+				// Show a friendly label while keeping the API ID as the option value...
+				var option = new Option(label(item), item.id);
+				// The datasource definition ID is needed when listing its graphs...
+				if (item.dataSourceId != null) option.dataset.datasourceId = item.dataSourceId;
+				select.add(option);
+			});
+			select.disabled = !items.length;
+		}
+
+		// Show only errors from the current selection...
+		function showError(error, id) {
+			if (id !== request) return;
+			// Show the message in the widget and send the error details to the browser console...
+			status.textContent = "Error: " + error.message;
+			lm.error(error);
+		}
+
+		// Remove the previous chart when the selection changes...
+		function clearChart() {
+			// Release the renderer's resources before removing its container...
+			if (chart) chart.destroy();
+			chart = null;
+			charts.textContent = "";
+		}
+
+		// Changing the resource clears all choices that depended on the previous one...
+		resource.addEventListener("change", async function () {
+			var id = ++request;
+			clearChart();
+			fill(datasource, "Choose a datasource...", []);
+			fill(instance, "Choose an instance...", []);
+			fill(graph, "Choose a graph...", []);
+			status.textContent = resource.value ? "Loading datasources..." : "Choose a resource.";
+			if (!resource.value) return;
+			try {
+				// Fetch datasources attached to the selected resource...
+				var items = await lm.getDeviceDataSources(resource.value, {
+					fields: "id,dataSourceId,dataSourceName,dataSourceDisplayName", sort: "dataSourceDisplayName"
+				});
+				// A different resource may have been selected while the request was running...
+				if (id !== request) return;
+				fill(datasource, "Choose a datasource...", items, function (item) {
+					return item.dataSourceDisplayName || item.dataSourceName;
+				});
+				status.textContent = items.length ? "Choose a datasource." : "No datasources found.";
+			} catch (error) {
+				showError(error, id);
+			}
+		});
+
+		// Changing the DataSource resets the instance and graph menus...
+		datasource.addEventListener("change", async function () {
+			var id = ++request;
+			clearChart();
+			fill(instance, "Choose an instance...", []);
+			fill(graph, "Choose a graph...", []);
+			status.textContent = datasource.value ? "Loading instances and graphs..." : "Choose a datasource.";
+			if (!datasource.value) return;
+			try {
+				// Instances belong to the device datasource. Graphs belong to the datasource definition...
+				var definitionId = datasource.selectedOptions[0].dataset.datasourceId;
+				// Neither lookup depends on the other's result, so fetch both at once...
+				var results = await Promise.all([
+					lm.getDeviceInstances(resource.value, datasource.value, { fields: "id,displayName", sort: "displayName" }),
+					lm.getAll("/setting/datasources/" + definitionId + "/graphs", { fields: "id,name,title" })
+				]);
+				if (id !== request) return;
+				fill(instance, "Choose an instance...", results[0], function (item) { return item.displayName; });
+				fill(graph, "Choose a graph...", results[1].items, function (item) { return item.title || item.name; });
+				status.textContent = results[0].length && results[1].items.length
+					? "Choose an instance and graph." : "No instances or graphs found for this datasource.";
+			} catch (error) {
+				showError(error, id);
+			}
+		});
+
+		// Fetch and redraw the chart when the form identifies a graph and instance...
+		async function drawGraph() {
+			var id = ++request;
+			clearChart();
+			if (!instance.value || !graph.value) {
+				status.textContent = "Choose an instance and graph.";
+				return;
+			}
+			status.textContent = "Loading graph data...";
+			try {
+				// Fetch the selected graph over the chosen time range, in Unix seconds...
+				var end = Math.floor(Date.now() / 1000);
+				var data = await lm.getGraphData(resource.value, datasource.value, instance.value, graph.value, {
+					start: end - Number(range.value), end: end
+				});
+				if (id !== request) return;
+
+				// Normalize timestamps and series into the format both renderers accept...
+				var series = lm.charts.fromGraphData(data);
+				// Give the chart a sized container that belongs to this draw...
+				var box = document.createElement("div");
+				box.style.height = "300px";
+				charts.appendChild(box);
+				// Pass the engine choice to the SDK. Auto can load ECharts if needed...
+				var drawn = await lm.charts.timeChart(box, series, { engine: engine.value });
+				// Dispose of a chart that finished drawing after a newer selection took over...
+				if (id !== request) {
+					drawn.destroy();
+					return;
+				}
+				chart = drawn;
+				// Report the engine that actually rendered the chart...
+				status.textContent = (series.title || "Graph") + " · " + chart.engine;
+			} catch (error) {
+				showError(error, id);
+			}
+		}
+
+		// Redraw for graph selections. Range and engine changes only matter once both are selected...
+		instance.addEventListener("change", drawGraph);
+		graph.addEventListener("change", drawGraph);
+		function redrawIfSelected() {
+			if (instance.value && graph.value) drawGraph();
+		}
+		range.addEventListener("change", redrawIfSelected);
+		engine.addEventListener("change", redrawIfSelected);
+
+		try {
+			// The SDK fetches every page before the resource menu is populated...
+			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName" });
+			fill(resource, "Choose a resource...", devices, function (item) { return item.displayName; });
+			status.textContent = devices.length ? "Choose a resource." : "No resources found.";
+		} catch (error) {
+			showError(error, request);
+		}
+	});
+</script>
