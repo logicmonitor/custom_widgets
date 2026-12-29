@@ -57,10 +57,13 @@
 <script src="https://cdn.jsdelivr.net/gh/logicmonitor/custom_widgets@main/sdk/lm-charts.js"></script>
 
 <script>
+	// Wait for the widget markup before reading tokens or finding controls...
 	lm.context.onReady(async function () {
 		lm.configure({ widgetName: "Graph Chart Example" });
+		// Read optional API credentials from the hidden elements. Otherwise use the signed-in session...
 		lm.auth.fromTokens();
 
+		// Keep references to the six controls and the status line...
 		var resourceSelect = document.getElementById("resourceSelect");
 		var datasourceSelect = document.getElementById("datasourceSelect");
 		var instanceSelect = document.getElementById("instanceSelect");
@@ -78,11 +81,15 @@
 
 		// The sections currently drawn ({ section, box, handles }), kept so refreshes can update their charts in place...
 		var drawn = [];
+		// The first successful chart sets the engine for the rest of the sections...
 		var engine = null;
+		// One chart handle owns the timer that refreshes the whole widget...
 		var refreshOwner = null;
+		// Capture this counter before async work so a newer graph request can supersede it...
 		var request = 0;
 		var GAUGE_TRACK = "#E0E0E0";
 
+		// Only positive values contribute a visible slice to the pie and donut charts...
 		function positive(categories) {
 			return categories.filter(function (c) { return c.value > 0; });
 		}
@@ -106,36 +113,41 @@
 				if (s.last === null || s.last === undefined) return null;
 				var max = gaugeMax(series, s);
 				var value = Math.max(0, Math.min(s.last, max));
+				// Split the half ring into a colored value and the unused portion of the scale...
 				var arc = [
 					{ id: "value", name: s.name, value: value, color: s.color || palette[i % palette.length] },
 					{ id: "rest", name: "", value: max - value, color: GAUGE_TRACK }
 				];
-				var text = lm.charts.formatValue(s.last, series.unit);
 				return {
-					chart: "pieChart", height: 160, width: 220, data: arc, opts: {
-						donut: true,
+					chart: "pieChart", height: 160, width: 220, data: arc,
+					gaugeLabels: {
+						name: s.name,
+						reading: lm.charts.formatValue(s.last),
+						unit: series.unit,
+						bounds: [lm.charts.formatValue(0, "", 1), lm.charts.formatValue(max, "", 1)]
+					},
+					opts: {
+						// Use native options to turn the Highcharts donut into a half ring...
 						highcharts: {
-							chart: { spacing: [4, 4, 4, 4] },
-							title: { text: text, floating: true, verticalAlign: "bottom", y: -4, style: { fontSize: "16px", fontWeight: "bold" } },
-							subtitle: { text: s.name },
+							// Anchor the pie center to the widget box, matching the ECharts coordinates and shared labels...
+							chart: { margin: [0, 0, 0, 0], spacing: [0, 0, 0, 0] },
 							legend: { enabled: false },
 							tooltip: { enabled: false },
 							plotOptions: {
 								pie: {
-									startAngle: -90, endAngle: 90, center: ["50%", "90%"], size: "150%",
-									showInLegend: false, enableMouseTracking: false, borderWidth: 0, dataLabels: { enabled: false }
+									startAngle: -90, endAngle: 90, center: ["50%", 120], size: 160, innerSize: "60%",
+									// A static gauge does not need the extra space Highcharts reserves for detached slices...
+									slicedOffset: 0,
+									showInLegend: false, enableMouseTracking: false, borderWidth: 0, borderRadius: 0, dataLabels: { enabled: false }
 								}
 							}
 						},
+						// Set the equivalent half-ring layout for ECharts...
 						echarts: {
 							legend: { show: false },
 							tooltip: { show: false },
-							title: [
-								{ text: s.name, left: "center", top: 0, textStyle: { fontSize: 12, fontWeight: "normal", width: 204, overflow: "truncate" } },
-								{ text: text, left: "center", bottom: 4, textStyle: { fontSize: 16 } }
-							],
 							series: [{
-								type: "pie", radius: ["60%", "100%"], center: ["50%", "85%"], startAngle: 180, endAngle: 360,
+								type: "pie", radius: [48, 80], center: ["50%", 120], startAngle: 180, endAngle: 360,
 								silent: true, label: { show: false },
 								data: arc.map(function (a) { return { name: a.name, value: a.value, itemStyle: { color: a.color } }; })
 							}]
@@ -188,6 +200,7 @@
 			return !!(types && types[section.seriesType]);
 		}
 
+		// Rebuild the menu with a prompt, and disable it until its options are available...
 		function fillSelect(select, defaultText, options) {
 			select.textContent = "";
 			var defaultOption = document.createElement("option");
@@ -198,6 +211,7 @@
 				var option = document.createElement("option");
 				option.value = o.value;
 				option.textContent = o.text;
+				// Store the definition ID separately from the resource-specific DataSource ID...
 				if (o.datasourceId) option.dataset.datasourceId = o.datasourceId;
 				select.appendChild(option);
 			});
@@ -209,6 +223,7 @@
 		async function loadSeries() {
 			var requestId = request;
 			if (!instanceSelect.value || !graphSelect.value) return undefined;
+			// LogicMonitor expects Unix seconds for both ends of the time window...
 			var end = Math.floor(Date.now() / 1000);
 			var graph = await lm.getGraphData(resourceSelect.value, datasourceSelect.value, instanceSelect.value, graphSelect.value, {
 				start: end - Number(rangeSelect.value), end: end
@@ -218,6 +233,7 @@
 			return lm.charts.fromGraphData(graph);
 		}
 
+		// Report the graph title, data size, engine and last successful draw or refresh...
 		function showStatus(series) {
 			status.textContent = (series.title || "Graph") + ": " + series.series.length + " lines, " + series.values.length + " points, drawn with " + (engine || "no engine") + ", updated " + new Date().toLocaleTimeString() + ".";
 		}
@@ -230,14 +246,41 @@
 		function addBox(parent, part) {
 			var box = document.createElement("div");
 			box.style.height = part.height + "px";
+			// Fixed-width gauges can sit side by side. Other charts take the available width...
+			var tile = part.gaugeLabels ? document.createElement("div") : box;
 			if (part.width) {
-				box.style.width = part.width + "px";
-				box.style.display = "inline-block";
+				tile.style.width = part.width + "px";
+				tile.style.display = "inline-block";
 			}
-			parent.appendChild(box);
+			if (part.gaugeLabels) {
+				tile.style.position = "relative";
+				tile.appendChild(box);
+				addGaugeLabels(tile, part.gaugeLabels);
+			}
+			parent.appendChild(tile);
 			return box;
 		}
 
+		// Both renderers use the same half-ring geometry, so the labels can share one layout...
+		function addGaugeLabels(tile, labels) {
+			function label(text, style) {
+				var element = document.createElement("div");
+				element.textContent = text;
+				element.style.cssText = "position:absolute;text-align:center;pointer-events:none;" + style;
+				tile.appendChild(element);
+			}
+
+			// Keep the metric name above the arc and stack the value and unit in its opening...
+			label(labels.name, "top:8px;left:8px;right:8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
+			label(labels.reading, "top:89px;left:0;right:0;font-size:22px;font-weight:600;line-height:25px");
+			if (labels.unit) label(labels.unit, "top:114px;left:62px;right:62px;font-size:11px;line-height:14px");
+
+			// Show only the scale numbers, centered under the two ends of the arc...
+			label(labels.bounds[0], "top:124px;left:22px;width:48px;font-size:11px");
+			label(labels.bounds[1], "top:124px;right:22px;width:48px;font-size:11px");
+		}
+
+		// Destroy the handles before removing the markup, which also stops the refresh timer...
 		function clearCharts() {
 			drawn.forEach(function (d) { d.handles.forEach(function (handle) { handle.destroy(); }); });
 			drawn = [];
@@ -261,6 +304,7 @@
 					if (typeof lm.charts[parts[i].chart] !== "function") {
 						throw new Error("the loaded lm-charts.js " + lm.charts.version + " has no lm.charts." + parts[i].chart + "(); load a newer copy (check the script URL, or purge jsDelivr's cache).");
 					}
+					// Call the SDK renderer named in the section’s chart descriptor...
 					handle = await lm.charts[parts[i].chart](box, parts[i].data, opts);
 				} catch (e) {
 					// For example a chart type the chosen engine can't draw; show why and carry on with the other charts...
@@ -269,6 +313,7 @@
 					box.textContent = "Not drawn: " + e.message;
 					continue;
 				}
+				// A newer selection may have replaced this chart while its engine was loading...
 				if (requestId !== request) {
 					handle.destroy();
 					return false;
@@ -290,6 +335,7 @@
 				for (var i = 0; i < drawn.length; i++) {
 					var d = drawn[i];
 					var parts = d.section.parts(latest);
+					// Update existing handles when the layout still fits the data. Otherwise rebuild the section...
 					if (!d.section.redraw && parts.length === d.handles.length) {
 						parts.forEach(function (part, j) { d.handles[j].update(part.data); });
 					} else if (!(await drawSection(d, latest, requestId))) {
@@ -333,12 +379,14 @@
 			drawn.forEach(function (d) {
 				d.handles.forEach(function (handle) { live.push({ handle: handle, redraw: !!d.section.redraw }); });
 			});
+			// Prefer a handle that stays alive across refreshes, so its timer can keep running...
 			var owner = live.filter(function (x) { return !x.redraw; })[0] || live[0];
 			refreshOwner = owner ? owner.handle : null;
 			if (refreshOwner) refreshOwner.refreshEvery(60000, refresh, { onError: showError });
 		}
 
 		async function drawGraph() {
+			// Mark older graph requests as stale and wait for both required selections...
 			var requestId = ++request;
 			if (!instanceSelect.value || !graphSelect.value) return;
 			status.textContent = "Loading graph data...";
@@ -351,6 +399,7 @@
 			}
 		}
 
+		// A different resource invalidates the DataSource, instance and graph menus...
 		resourceSelect.addEventListener("change", async function () {
 			fillSelect(datasourceSelect, "Choose a datasource...", []);
 			fillSelect(instanceSelect, "Choose an instance...", []);
@@ -370,12 +419,14 @@
 			}
 		});
 
+		// A different DataSource needs a new list of instances and graph definitions...
 		datasourceSelect.addEventListener("change", async function () {
 			fillSelect(instanceSelect, "Choose an instance...", []);
 			fillSelect(graphSelect, "Choose a graph...", []);
 			if (!datasourceSelect.value) return;
 			var datasourceId = datasourceSelect.selectedOptions[0].dataset.datasourceId;
 			try {
+				// These two lookups are independent, so fetch them together...
 				var results = await Promise.all([
 					lm.getDeviceInstances(resourceSelect.value, datasourceSelect.value, { fields: "id,displayName", sort: "displayName" }),
 					lm.getAll("/setting/datasources/" + datasourceId + "/graphs", { fields: "id,name,title" })
@@ -388,6 +439,7 @@
 			}
 		});
 
+		// These choices change the graph data without changing the available menu options...
 		instanceSelect.addEventListener("change", drawGraph);
 		graphSelect.addEventListener("change", drawGraph);
 		rangeSelect.addEventListener("change", drawGraph);
@@ -397,7 +449,8 @@
 			drawGraph();
 		});
 		try {
-			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName", maxItems: 1000 });
+			// Fetch all resource pages through the SDK before populating the menu...
+			var devices = await lm.getDevices({ fields: "id,displayName", sort: "displayName" });
 			fillSelect(resourceSelect, "Choose a resource...", devices.map(function (d) { return { value: d.id, text: d.displayName }; }));
 			status.textContent = devices.length + " resources.";
 		} catch (e) {
